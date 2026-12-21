@@ -289,3 +289,25 @@ def test_yara_settings_flow(window, store, tmp_path):
     window.yara_dir.setText("")
     window.save_yara_settings()
     assert "Escolha a pasta" in window.yara_status.text()
+
+
+def test_ai_settings_fail_safe_and_trust_key_flow(window, store, tmp_path, monkeypatch):
+    from guihguih_cyber.model_bundle import generate_keypair
+
+    window.ai_enabled.setChecked(True)
+    window.save_ai_settings()
+    assert store.get_preference("ai_enabled") == "1" and "indisponível" in window.ai_status.text()  # nothing installed: no opinion
+    pub = tmp_path / "signer.pub"
+    pub.write_bytes(generate_keypair()[1])
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(pub), "")))
+    answer(monkeypatch, NO)
+    window.trust_ai_key()
+    assert not (tmp_path / "models").exists() and not list(store.path.parent.glob("models/trusted_keys/*.pub"))
+    answer(monkeypatch, YES)
+    window.trust_ai_key()
+    assert len(list(store.path.parent.glob("models/trusted_keys/*.pub"))) == 1
+    junk = tmp_path / "junk.pub"
+    junk.write_text("not a key")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(junk), "")))
+    window.trust_ai_key()
+    assert len(window.error_dialogs) == 1 and len(list(store.path.parent.glob("models/trusted_keys/*.pub"))) == 1

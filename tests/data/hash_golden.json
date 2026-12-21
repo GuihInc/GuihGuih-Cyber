@@ -1,0 +1,200 @@
+{
+ "hash": {
+  "": 0,
+  "a": 1009084850,
+  "ab": -1681926305,
+  "abc": -1277324294,
+  "abcd": 1139631978,
+  "abcde": -392455434,
+  "kernel32.dll": 814237301,
+  "CreateFileW": 2080031441,
+  "GetProcAddress": 639404269,
+  ".text": -2097954141,
+  ".rdata": 2109480414,
+  "héllo": -1130389400,
+  "漢字": 1467002891,
+  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": -1005983109,
+  "The quick brown fox jumps over the lazy dog": 776992547,
+  "tYgjmUhBel3": -1997862259,
+  "iEl2hpChYgCfrL": -618656605,
+  "spNxnyVmihA_2O": -921050233,
+  "6UMFxFkM_R5Kjp1": 1782481776,
+  "Rt.1fj": 2001004996,
+  "ORS_6ilI8ihN5KXSc7Tvo_hBK": -1744646678,
+  "FYY_k": -415932225,
+  "5ZJr3J": -722301525,
+  "1TWDtkwtDDb.xHKas1VOqg6": 1249301281,
+  "YYZYn9ZhyiA4uoRgnatmUdjAWtGSU": 883106622,
+  "po.799NksnRH9ucA": 635113386,
+  "UsdMlHUvTCQCyEZDz": 1649455790,
+  "_TddJ8HyS5SUkCnD8": 1477587011,
+  "RA9a9Sk": 566949093,
+  "pXz9w3QlY7Zkuvqdt7s8Stqcbnr": -709736528,
+  "yBdGBLEPH1qhT6": 647647131,
+  "1qtc4xatws8phP9nhFyJfm": 1752301579,
+  "5di4PzJ59FHz5r1pY": 683331194,
+  "OjE2jBMptUsGr7C": -1471018959,
+  "mY.uCu3ZR1zTOlUcR64cXQLi": 990689572,
+  "DnkH": -696864716,
+  "fxIq2HZt_": 811356993,
+  "PlJhx2jIclHkCiHp6bR1Iqf": 966322053,
+  "EouHgxzNNAL5wIScG": -1768025154,
+  "bc": 1328615756
+ },
+ "cases": [
+  {
+   "input_type": "string",
+   "alternate_sign": true,
+   "n": 50,
+   "tokens": [
+    "kernel32.dll:CreateFileW",
+    "user32.dll:MessageBoxA",
+    "a",
+    "b",
+    "a",
+    ".text",
+    ".data"
+   ],
+   "nonzero": [
+    [
+     0,
+     2.0
+    ],
+    [
+     9,
+     -1.0
+    ],
+    [
+     11,
+     -1.0
+    ],
+    [
+     15,
+     1.0
+    ],
+    [
+     32,
+     -1.0
+    ],
+    [
+     41,
+     -1.0
+    ]
+   ]
+  },
+  {
+   "input_type": "string",
+   "alternate_sign": false,
+   "n": 256,
+   "tokens": [
+    "kernel32.dll:CreateFileW",
+    "user32.dll:MessageBoxA",
+    "a",
+    "b",
+    "a",
+    ".text",
+    ".data"
+   ],
+   "nonzero": [
+    [
+     5,
+     1.0
+    ],
+    [
+     92,
+     1.0
+    ],
+    [
+     93,
+     1.0
+    ],
+    [
+     153,
+     1.0
+    ],
+    [
+     178,
+     2.0
+    ],
+    [
+     253,
+     1.0
+    ]
+   ]
+  },
+  {
+   "input_type": "pair",
+   "alternate_sign": true,
+   "n": 50,
+   "tokens": [
+    [
+     "size1",
+     1500.0
+    ],
+    [
+     "size2",
+     -3.5
+    ],
+    [
+     "size1",
+     2.25
+    ],
+    [
+     ".rsrc",
+     100
+    ]
+   ],
+   "nonzero": [
+    [
+     26,
+     3.5
+    ],
+    [
+     34,
+     -1502.25
+    ],
+    [
+     43,
+     100.0
+    ]
+   ]
+  },
+  {
+   "input_type": "pair",
+   "alternate_sign": true,
+   "n": 32,
+   "tokens": [
+    [
+     "size1",
+     1500.0
+    ],
+    [
+     "size2",
+     -3.5
+    ],
+    [
+     "size1",
+     2.25
+    ],
+    [
+     ".rsrc",
+     100
+    ]
+   ],
+   "nonzero": [
+    [
+     9,
+     100.0
+    ],
+    [
+     12,
+     3.5
+    ],
+    [
+     28,
+     -1502.25
+    ]
+   ]
+  }
+ ]
+}

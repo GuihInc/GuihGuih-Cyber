@@ -68,9 +68,13 @@ def build_engines(store: "HistoryStore") -> list[Engine]:
             )
         except ValueError:
             pass  # unreadable saved settings: the engine stays off rather than guessing
+    from .ai import build_ai_engine
     from .yara import build_yara_engine
 
     yara = build_yara_engine(store)
     if yara is not None:
         engines.append(yara)
+    ai = build_ai_engine(store)
+    if ai is not None:
+        engines.append(ai)
     return engines

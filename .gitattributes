@@ -1,0 +1,3 @@
+# The signature covers the exact bytes of these files: never convert line endings (Windows checkouts).
+models/sample/* -text
+tests/data/* -text

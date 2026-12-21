@@ -33,6 +33,13 @@
 - Escopo: verificação sob demanda após o arquivo existir. Sem bloqueio pré-execução. Nenhuma exclusão é criada no Microsoft Defender.
 - Testes: protocolo contra um `clamd` falso em loopback e um `clamd` real com uma assinatura sintética inofensiva (apenas Linux). Windows e macOS não foram testados contra um `clamd` real.
 
+## IA local
+
+- Desligada por padrão. Só carrega pacotes de modelo com assinatura Ed25519 verificada contra chaves que o usuário colocou na pasta de confiança; o app não traz chave. Qualquer falha deixa a IA indisponível (nunca "limpo").
+- Arquivos não confiáveis são interpretados num processo filho com limite de tamanho (64 MiB) e tempo (30 s), que é morto no estouro. O modelo ONNX só é aberto depois de verificada assinatura e hash.
+- Sem rede e sem envio de dados. A nota de IA nunca aciona a vassoura sozinha.
+- Limitações e números: docs/AI.md. O extrator embutido (Apache-2.0) tem licença e alterações documentadas em `guihguih_cyber/pe_features/`.
+
 ## YARA-X
 
 - Desligado por padrão. Nenhuma regra vem com o app e nenhuma é baixada; o usuário escolhe a pasta.

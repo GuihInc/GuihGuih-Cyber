@@ -36,8 +36,11 @@ from PySide6.QtWidgets import (
 from .ai import MODEL_STATUS
 from .defender import Defender, DefenderError, merge_detections
 from .engines import Engine, build_engines
+from .engines.ai import REQUIREMENTS as AI_REQUIREMENTS
+from .engines.ai import LocalAiEngine, default_dirs
 from .engines.clamav import ClamdEngine
 from .engines.yara import DEFAULT_LICENSES, YaraEngine, parse_license_list
+from .model_bundle import ModelError, key_fingerprint_of_file, trust_key
 from .monitor import FolderMonitor
 from .native_protection import detect as detect_native_protection
 from .quarantine import Quarantine
@@ -541,6 +544,41 @@ class MainWindow(QMainWindow):
         test_yara.clicked.connect(self.save_yara_settings)
         engine_form.addRow(test_yara)
 
+        ai_heading = QLabel("IA local (experimental)")
+        ai_heading.setObjectName("cardTitle")
+        engine_form.addRow(ai_heading)
+        ai_note = QLabel(
+            "Um modelo de aprendizado de máquina que roda neste computador (ONNX), treinado offline com o conjunto público "
+            "EMBER2024 (Apache-2.0). Avalia só executáveis Windows (PE) e devolve uma estimativa de risco, não um veredito: "
+            "achados da IA nunca vêm pré-marcados na vassoura. O app só carrega um pacote de modelo cuja assinatura confere com "
+            "uma chave em que VOCÊ confia; sem modelo, sem chave ou com assinatura inválida a IA fica indisponível e não opina. "
+            "Os instaladores desta versão não incluem a IA (instalação pelo código-fonte com o extra de IA). Nada é enviado para fora."
+        )
+        ai_note.setObjectName("muted")
+        ai_note.setWordWrap(True)
+        engine_form.addRow(ai_note)
+        self.ai_enabled = QCheckBox("Usar a IA local nas verificações")
+        self.ai_enabled.setChecked(self.store.get_preference("ai_enabled", "0") == "1")
+        engine_form.addRow(self.ai_enabled)
+        self.ai_dir = QLineEdit(self.store.get_preference("ai_model_dir", "") or "")
+        self.ai_dir.setPlaceholderText(str(default_dirs(self.store)[0]))
+        browse_ai = QPushButton("Escolher pasta…")
+        browse_ai.clicked.connect(self.choose_ai_dir)
+        ai_row = QHBoxLayout()
+        ai_row.addWidget(self.ai_dir, 1)
+        ai_row.addWidget(browse_ai)
+        engine_form.addRow("Pasta do pacote de modelo", ai_row)
+        trust = QPushButton("Confiar numa chave pública de modelo…")
+        trust.clicked.connect(self.trust_ai_key)
+        engine_form.addRow(trust)
+        self.ai_status = QLabel("IA local desativada.")
+        self.ai_status.setObjectName("muted")
+        self.ai_status.setWordWrap(True)
+        engine_form.addRow(self.ai_status)
+        test_ai = QPushButton("Testar modelo e salvar")
+        test_ai.clicked.connect(self.save_ai_settings)
+        engine_form.addRow(test_ai)
+
         defender_heading = QLabel("Microsoft Defender (Windows)")
         defender_heading.setObjectName("cardTitle")
         engine_form.addRow(defender_heading)
@@ -627,6 +665,58 @@ class MainWindow(QMainWindow):
             scan = " · pode ser acionado para verificar pastas" if item.on_demand_scan else ""
             lines.append(f"{mark} {item.name}: {item.detail}{scan}")
         self.native_status.setText("\n".join(lines))
+
+    def choose_ai_dir(self):
+        path = QFileDialog.getExistingDirectory(
+            self, "Pasta do pacote de modelo (model.onnx, manifest.json, manifest.sig)"
+        )
+        if path:
+            self.ai_dir.setText(path)
+
+    def trust_ai_key(self):
+        path = QFileDialog.getOpenFileName(self, "Chave pública do assinante do modelo (.pub)")[0]
+        if not path:
+            return
+        try:
+            fingerprint = key_fingerprint_of_file(path)
+        except (ModelError, OSError) as exc:
+            QMessageBox.critical(self, "Chave pública", str(exc))
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Confiar nesta chave?",
+            "Modelos assinados com esta chave poderão ser usados pela IA local para opinar sobre seus arquivos. "
+            "Só confie se você conhece quem a gerou e conferiu a impressão digital por outro canal.\n\n"
+            f"Impressão digital (SHA-256):\n{fingerprint}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            trust_key(path, default_dirs(self.store)[1])
+        except (ModelError, OSError) as exc:
+            QMessageBox.critical(self, "Chave pública", str(exc))
+            return
+        self.ai_status.setText(
+            f'Chave {fingerprint[:16]}… adicionada às chaves de confiança. Use "Testar modelo e salvar".'
+        )
+        self.ai_status.setStyleSheet("")
+
+    def save_ai_settings(self):
+        directory = self.ai_dir.text().strip()
+        self.store.set_preference("ai_enabled", "1" if self.ai_enabled.isChecked() else "0")
+        self.store.set_preference("ai_model_dir", directory)
+        default_bundle, trusted = default_dirs(self.store)
+        status = LocalAiEngine(directory or default_bundle, trusted).status()
+        if status.available:
+            prefix = (
+                "IA local ativa" if self.ai_enabled.isChecked() else "IA local desativada (modelo válido encontrado)"
+            )
+            self.ai_status.setText(f"{prefix} · {status.detail}")
+            self.ai_status.setStyleSheet("color:#80ffd1;" if self.ai_enabled.isChecked() else "")
+        else:
+            self.ai_status.setText(f"IA local indisponível: {status.detail}. Requisitos: {AI_REQUIREMENTS}")
+            self.ai_status.setStyleSheet("color:#ff9d9d;")
 
     def choose_yara_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Pasta com os pacotes de regras YARA")

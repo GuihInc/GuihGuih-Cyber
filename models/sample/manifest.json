@@ -1,0 +1,59 @@
+{
+  "created_at": "2026-12-21T16:10:42.350455+00:00",
+  "dataset": {
+    "benign_share_in_sample": "about 50 percent; real machines are almost entirely benign, so precision in practice is far lower than these rates suggest",
+    "file_types": [
+      "Win32",
+      "Win64"
+    ],
+    "license": "apache-2.0",
+    "name": "joyce8/EMBER2024",
+    "revision": "3d23efef7c0f0b702c5024400cfff4c3744a3832",
+    "rows": {
+      "challenge": 6315,
+      "test": 40000,
+      "train": 70000,
+      "validation": 10000
+    },
+    "rows_per_week_per_type": 5000,
+    "source": "https://huggingface.co/datasets/joyce8/EMBER2024"
+  },
+  "feature_version": "ember2024-v3-noauthenticode",
+  "metrics": {
+    "challenge_detection_rate": 0.0688836104513064,
+    "onnx_parity_max_abs_diff": 1.208280939052342e-07,
+    "target_fpr_on_validation": 0.001,
+    "test_fpr_at_chosen_threshold": 0.00030048076923076925,
+    "test_roc_auc": 0.9950154997396794,
+    "test_tpr_at_chosen_threshold": 0.7522963258785943
+  },
+  "model_file": "model.onnx",
+  "model_sha256": "169b1fde43feb3638b738929b9bc24f314c9a15ca49cdc6756aa9d71c6ddf8c8",
+  "n_features": 2560,
+  "name": "ember2024-lgbm-sample-v1",
+  "notes": "Trained on a small temporal sample of EMBER2024 (Win32/Win64). Labels come from VirusTotal detections. Not validated against local legitimate software.",
+  "schema": 1,
+  "status": "sample",
+  "threshold": 0.9912307641780408,
+  "training": {
+    "best_iteration": 471,
+    "seed": 1,
+    "split": {
+      "train_weeks": [
+        "2023-09-24",
+        "2023-11-12",
+        "2024-01-07",
+        "2024-02-25",
+        "2024-04-14",
+        "2024-06-02",
+        "2024-07-28"
+      ],
+      "validation_week": "2024-09-15"
+    },
+    "versions": {
+      "lightgbm": "4.7.0",
+      "numpy": "2.5.3",
+      "python": "3.13.18"
+    }
+  }
+}
