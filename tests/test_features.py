@@ -21,6 +21,12 @@ class FeatureTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    @staticmethod
+    def _wait_for(condition, timeout=3.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not condition():
+            time.sleep(.02)
+
     def test_preferences_use_default_and_persist_locally(self):
         self.assertEqual(self.store.get_preference("monitor_poll_interval", "2.0"), "2.0")
         self.store.set_preference("monitor_poll_interval", "5.0")
@@ -122,6 +128,80 @@ class FeatureTests(unittest.TestCase):
         report = scan_path(alias)
         self.assertEqual(report["error_count"], 1)
         self.assertIsNone(report["files"][0]["sha256"])
+
+    def test_monitor_reports_new_files_but_not_preexisting_ones(self):
+        events = []
+        root = self.root / "watch-new"
+        root.mkdir()
+        existing = root / "existing.txt"
+        existing.write_text("already here")
+        monitor = FolderMonitor(lambda path: events.append(path.name), interval=.03)
+        monitor.add_folder(root)
+        monitor.start()
+        try:
+            (root / "created.txt").write_text("new")
+            self._wait_for(lambda: "created.txt" in events)
+            time.sleep(.1)
+        finally:
+            monitor.stop()
+        self.assertIn("created.txt", events)
+        self.assertNotIn("existing.txt", events)
+
+    def test_monitor_survives_callback_errors_and_forgets_deleted_files(self):
+        calls = []
+
+        def callback(path):
+            calls.append(path.name)
+            raise RuntimeError("boom")
+
+        root = self.root / "watch-errors"
+        root.mkdir()
+        doomed = root / "doomed.txt"
+        doomed.write_text("x")
+        monitor = FolderMonitor(callback, interval=.03)
+        resolved = monitor.add_folder(root)
+        monitor.start()
+        try:
+            (root / "first.txt").write_text("1")
+            self._wait_for(lambda: "first.txt" in calls)
+            doomed.unlink()
+            (root / "second.txt").write_text("2")
+            self._wait_for(lambda: "second.txt" in calls)
+            self.assertTrue(monitor.active)
+            self.assertNotIn(resolved / "doomed.txt", monitor._known[resolved])
+        finally:
+            monitor.stop()
+
+    def test_quarantine_records_audit_trail_and_purge_only_removes_copy(self):
+        source = self.root / "sample.txt"
+        source.write_bytes(b"synthetic")
+        quarantine = Quarantine(self.store, self.root / "q")
+        item = quarantine.quarantine_copy(source, confirmed=True)
+        quarantine.restore_copy(item["id"], self.root / "back.txt", confirmed=True)
+        with self.assertRaises(QuarantineError):
+            quarantine.purge_copy(item["id"], confirmed=False)
+        quarantine.purge_copy(item["id"], confirmed=True)
+        self.assertTrue(source.exists())
+        self.assertFalse(Path(item["stored_path"]).exists())
+        self.assertEqual(quarantine.items(), [])
+        self.assertEqual(quarantine.items(include_purged=True)[0]["state"], "purged")
+        actions = [row["action"] for row in reversed(self.store.quarantine_audit_log(item["id"]))]
+        self.assertEqual(actions, ["quarantined", "restored", "purged"])
+        with self.assertRaises(QuarantineError):
+            quarantine.restore_copy(item["id"], self.root / "again.txt", confirmed=True)
+
+    def test_scanner_caps_clean_entries_but_keeps_counters_and_findings(self):
+        tree = self.root / "tree"
+        tree.mkdir()
+        for i in range(5):
+            (tree / f"clean{i}.txt").write_text("harmless")
+        (tree / "marker.txt").write_bytes(b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE")
+        report = scan_path(tree, max_clean_entries=2)
+        self.assertEqual(report["files_scanned"], 6)
+        self.assertEqual(report["finding_count"], 1)
+        self.assertEqual(report["clean_entries_omitted"], 3)
+        self.assertEqual(len([f for f in report["files"] if f["status"] == "clean_by_rules"]), 2)
+        self.assertTrue(any(f["findings"] for f in report["files"]))
 
 
 if __name__ == "__main__":
