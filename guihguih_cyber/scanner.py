@@ -11,6 +11,9 @@ from threading import Event
 from .detection import evaluate
 
 CHUNK_SIZE = 1024 * 1024
+# Clean files kept with their SHA-256 in a report. Findings and errors are always
+# kept; counters stay exact. Bounds memory on very large directory trees.
+MAX_CLEAN_ENTRIES = 10_000
 
 
 def _scan_file(path: Path, cancel: Event | None = None) -> dict:
@@ -45,11 +48,12 @@ def _scan_file(path: Path, cancel: Event | None = None) -> dict:
         return {"path": str(path), "sha256": None, "size": size, "status": "error", "findings": [], "error": f"{type(exc).__name__}: {exc}"}
 
 
-def scan_path(root: Path | str, cancel: Event | None = None, progress=None) -> dict:
+def scan_path(root: Path | str, cancel: Event | None = None, progress=None, max_clean_entries: int = MAX_CLEAN_ENTRIES) -> dict:
     root = Path(root).expanduser().absolute()
     started = datetime.now(timezone.utc).isoformat()
     started_clock = time.monotonic()
-    report = {"started_at": started, "root_path": str(root), "files": [], "files_scanned": 0, "finding_count": 0, "error_count": 0, "cancelled": False, "duration_seconds": 0.0}
+    report = {"started_at": started, "root_path": str(root), "files": [], "files_scanned": 0, "finding_count": 0, "error_count": 0, "cancelled": False, "duration_seconds": 0.0, "clean_entries_omitted": 0}
+    clean_kept = 0
     if not root.exists():
         report["error_count"] = 1
         report["files"].append({"path": str(root), "sha256": None, "size": 0, "status": "error", "findings": [], "error": "Caminho não encontrado"})
@@ -65,7 +69,11 @@ def scan_path(root: Path | str, cancel: Event | None = None, progress=None) -> d
                 report["cancelled"] = True
                 break
             item = _scan_file(path, cancel)
-            report["files"].append(item)
+            if item["status"] == "clean_by_rules" and clean_kept >= max_clean_entries:
+                report["clean_entries_omitted"] += 1
+            else:
+                clean_kept += item["status"] == "clean_by_rules"
+                report["files"].append(item)
             if item["status"] == "cancelled":
                 report["cancelled"] = True
                 break

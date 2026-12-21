@@ -23,7 +23,5 @@ def evaluate(data: bytes, filename: str) -> list[dict[str, str]]:
     for rule in RULES:
         if rule.marker.lower() in lowered:
             findings.append({"rule_id": rule.rule_id, "label": rule.label, "explanation": rule.explanation})
-    if filename.lower().endswith((".ps1", ".psm1")) and b"-encodedcommand" in lowered:
-        return findings
     return findings
 

@@ -33,6 +33,7 @@ class HistoryStore:
             db.execute("CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, root_path TEXT NOT NULL, files_scanned INTEGER NOT NULL, findings INTEGER NOT NULL, errors INTEGER NOT NULL, cancelled INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS scan_files (id INTEGER PRIMARY KEY, scan_id INTEGER NOT NULL REFERENCES scans(id), path TEXT NOT NULL, sha256 TEXT, size INTEGER NOT NULL, status TEXT NOT NULL, findings_json TEXT NOT NULL, error TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS quarantine (id TEXT PRIMARY KEY, original_path TEXT NOT NULL, stored_path TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS quarantine_audit (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, item_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS security_alerts (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, rule_id TEXT NOT NULL, event_count INTEGER NOT NULL, window_seconds REAL NOT NULL)")
             db.commit()
@@ -57,6 +58,29 @@ class HistoryStore:
         try:
             rows = db.execute("SELECT * FROM scans ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             return [dict(row) for row in rows]
+        finally:
+            db.close()
+
+    def add_quarantine_audit(self, item_id: str, action: str, detail: str = "") -> None:
+        from datetime import datetime, timezone
+        db = self._connect()
+        try:
+            db.execute(
+                "INSERT INTO quarantine_audit(created_at, item_id, action, detail) VALUES(?, ?, ?, ?)",
+                (datetime.now(timezone.utc).isoformat(), item_id, action, detail),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+    def quarantine_audit_log(self, item_id: str | None = None, limit: int = 200) -> list[dict]:
+        db = self._connect()
+        try:
+            if item_id is None:
+                rows = db.execute("SELECT * FROM quarantine_audit ORDER BY id DESC LIMIT ?", (limit,))
+            else:
+                rows = db.execute("SELECT * FROM quarantine_audit WHERE item_id = ? ORDER BY id DESC LIMIT ?", (item_id, limit))
+            return [dict(row) for row in rows.fetchall()]
         finally:
             db.close()
 

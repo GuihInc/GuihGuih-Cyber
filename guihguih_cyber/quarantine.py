@@ -6,7 +6,6 @@ import shutil
 import stat
 import uuid
 import errno
-import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,10 +30,13 @@ class Quarantine:
                 digest.update(block)
         return digest.hexdigest()
 
-    def items(self) -> list[dict]:
+    def items(self, *, include_purged: bool = False) -> list[dict]:
+        query = "SELECT * FROM quarantine"
+        if not include_purged:
+            query += " WHERE state != 'purged'"
         db = self.store._connect()
         try:
-            return [dict(row) for row in db.execute("SELECT * FROM quarantine ORDER BY created_at DESC")]
+            return [dict(row) for row in db.execute(query + " ORDER BY created_at DESC")]
         finally:
             db.close()
 
@@ -72,7 +74,18 @@ class Quarantine:
             row = {"id": item_id, "original_path": str(source), "stored_path": str(destination), "sha256": copied_hash, "created_at": datetime.now(timezone.utc).isoformat(), "state": "stored_copy"}
             db = self.store._connect()
             try:
-                db.execute("INSERT INTO quarantine VALUES(?,?,?,?,?,?)", tuple(row.values())); db.commit()
+                db.execute(
+                    "INSERT INTO quarantine(id, original_path, stored_path, sha256, created_at, state) "
+                    "VALUES(:id, :original_path, :stored_path, :sha256, :created_at, :state)",
+                    row,
+                )
+                # Same transaction as the row, so a failed audit never leaves a
+                # registered item without trail (and the except below cleans up).
+                db.execute(
+                    "INSERT INTO quarantine_audit(created_at, item_id, action, detail) VALUES(?, ?, 'quarantined', ?)",
+                    (row["created_at"], item_id, row["original_path"]),
+                )
+                db.commit()
             finally:
                 db.close()
             return row
@@ -105,7 +118,30 @@ class Quarantine:
                 if exc.errno == errno.EEXIST:
                     raise QuarantineError("Destino já existe; escolha outro caminho para evitar sobrescrita") from exc
                 raise QuarantineError(f"O sistema de arquivos não permite restauração atômica segura: {exc}") from exc
+            self.store.add_quarantine_audit(item_id, "restored", str(target))
             return target
         finally:
             temporary.unlink(missing_ok=True)
 
+    def purge_copy(self, item_id: str, *, confirmed: bool) -> None:
+        """Delete only the quarantine copy after explicit confirmation.
+
+        The original file is never touched. The row and audit trail are kept,
+        with state ``purged``, so the history stays complete.
+        """
+        if not confirmed:
+            raise QuarantineError("Confirmação explícita necessária")
+        row = next((item for item in self.items() if item["id"] == item_id), None)
+        if row is None:
+            raise QuarantineError("Item de quarentena não encontrado")
+        stored = Path(row["stored_path"])
+        if stored.parent.resolve() != self.directory.resolve():
+            raise QuarantineError("Cópia fora do diretório de quarentena; exclusão recusada")
+        stored.unlink(missing_ok=True)
+        db = self.store._connect()
+        try:
+            db.execute("UPDATE quarantine SET state = 'purged' WHERE id = ?", (item_id,))
+            db.commit()
+        finally:
+            db.close()
+        self.store.add_quarantine_audit(item_id, "purged", row["original_path"])

@@ -171,7 +171,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.monitor_page)
 
         self.quarantine_page = QWidget(); ql = QVBoxLayout(self.quarantine_page); ql.setContentsMargins(32,28,32,24); ql.addWidget(self._title("Quarentena reversível", "Armazena cópia protegida; não apaga a origem"))
-        quarantine_controls = QHBoxLayout(); qadd = QPushButton("Adicionar cópia à quarentena…"); qadd.clicked.connect(self.quarantine_file); quarantine_controls.addWidget(qadd); restore = QPushButton("Restaurar selecionado…"); restore.clicked.connect(self.restore_selected); quarantine_controls.addWidget(restore); ql.addLayout(quarantine_controls)
+        quarantine_controls = QHBoxLayout(); qadd = QPushButton("Adicionar cópia à quarentena…"); qadd.clicked.connect(self.quarantine_file); quarantine_controls.addWidget(qadd); restore = QPushButton("Restaurar selecionado…"); restore.clicked.connect(self.restore_selected); quarantine_controls.addWidget(restore); purge = QPushButton("Excluir cópia selecionada…"); purge.clicked.connect(self.purge_selected); quarantine_controls.addWidget(purge); ql.addLayout(quarantine_controls)
         self.qtable = QTableWidget(0, 3); self.qtable.setHorizontalHeaderLabels(["ID", "Origem", "SHA-256"]); self.qtable.horizontalHeader().setStretchLastSection(True); self.qtable.horizontalHeader().setSectionResizeMode(1, self.qtable.horizontalHeader().ResizeMode.Stretch); ql.addWidget(self.qtable,1); self.stack.addWidget(self.quarantine_page)
 
         for title, detail in [("Histórico", "Sessões SQLite locais"), ("GuihGuih AI", "Experimental · sem modelo treinado"), ("Rede", "Não implementado")]:
@@ -214,7 +214,7 @@ class MainWindow(QMainWindow):
         status = self._card(
             "ALERTA LOCAL · SEM BLOQUEIO",
             "Detecção de rajadas de alterações",
-            "Avisa quando muitos arquivos existentes mudam rapidamente. O monitor usa polling e pode não observar todas as operações.",
+            "Avisa quando muitos arquivos são criados ou alterados rapidamente. O monitor usa polling e pode não observar todas as operações.",
         )
         layout.addWidget(status)
         self.ransomware_status = QLabel("Aguardando alterações nas pastas monitoradas.")
@@ -379,7 +379,7 @@ class MainWindow(QMainWindow):
             row=self.results.rowCount(); self.results.insertRow(row)
             reason="; ".join(f"{f['rule_id']}: {f['explanation']}" for f in result["findings"])
             for col, value in enumerate([result["status"], result["path"], result["sha256"] or "—", reason or result["error"] or "Nenhuma regra acionada"]): self.results.setItem(row,col,QTableWidgetItem(str(value)))
-        self.summary.setText(f"Varredura #{report['scan_id']} · {report['files_scanned']} arquivos · {report['finding_count']} achados · {report['error_count']} erros" + (" · cancelada" if report["cancelled"] else ""))
+        self.summary.setText(f"Varredura #{report['scan_id']} · {report['files_scanned']} arquivos · {report['finding_count']} achados · {report['error_count']} erros" + (" · cancelada" if report["cancelled"] else "") + (f" · lista exibe só parte dos arquivos limpos ({report['clean_entries_omitted']} omitidos)" if report.get("clean_entries_omitted") else ""))
         self.refresh_history()
 
     def refresh_history(self):
@@ -439,6 +439,15 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes: return
         try: self.quarantine.restore_copy(item_id,target,confirmed=True); QMessageBox.information(self,"Restauração","Cópia restaurada com hash verificado.")
         except Exception as exc: QMessageBox.critical(self,"Restauração",str(exc))
+
+    def purge_selected(self):
+        row=self.qtable.currentRow()
+        if row < 0: return
+        item_id=self.qtable.item(row,0).text()
+        answer=QMessageBox.warning(self,"Confirmar exclusão da cópia","Apenas a cópia guardada na quarentena será excluída, sem possibilidade de desfazer. O arquivo original não é alterado.",QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes: return
+        try: self.quarantine.purge_copy(item_id,confirmed=True); self.refresh_quarantine()
+        except Exception as exc: QMessageBox.critical(self,"Quarentena",str(exc))
 
     def closeEvent(self, event):
         self.monitor.stop(); event.accept()
