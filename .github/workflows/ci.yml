@@ -49,5 +49,6 @@ jobs:
         env:
           GUIHGUIH_REQUIRE_UI_TESTS: "1"
           GUIHGUIH_REQUIRE_YARA: "1"
+          GUIHGUIH_REQUIRE_AI: "1"  # onnxruntime wheels exist for these runners (not for macOS Intel)
           GUIHGUIH_REQUIRE_CLAMD: ${{ runner.os == 'Linux' && '1' || '' }}
 

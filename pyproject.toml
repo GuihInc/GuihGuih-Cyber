@@ -10,9 +10,11 @@ requires-python = ">=3.12"
 dependencies = ["PySide6-Essentials>=6.7,<7", "cryptography>=43,<49", "keyring>=25,<26", "watchdog>=4,<7"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<9", "pytest-cov>=5,<7", "pyinstaller>=6,<7", "pytest-qt>=4.4,<5", "ruff>=0.9,<1", "mypy>=1.13,<3", "yara-x>=1.25,<2"]
+dev = ["pytest>=8,<9", "pytest-cov>=5,<7", "pyinstaller>=6,<7", "pytest-qt>=4.4,<5", "ruff>=0.9,<1", "mypy>=1.13,<3", "yara-x>=1.25,<2", "onnx>=1.17,<2", "onnxruntime>=1.20,<2; sys_platform != 'darwin' or platform_machine == 'arm64'", "pefile>=2024.8.26", "numpy>=1.26"]
 # Optional: the app runs without it and reports YARA-X as unavailable. Wheels exist for Linux, Windows and macOS 14+.
 signatures = ["yara-x>=1.25,<2"]
+# Local AI (source installs only for now). ONNX Runtime publishes no wheels for macOS Intel, so the AI is unavailable there.
+ai = ["onnxruntime>=1.20,<2; sys_platform != 'darwin' or platform_machine == 'arm64'", "pefile>=2024.8.26", "numpy>=1.26"]
 
 [project.scripts]
 guihguih-cyber = "guihguih_cyber.desktop:main"
@@ -32,7 +34,8 @@ guihguih_cyber = ["assets/logo.png"]
 target-version = "py312"
 # Lint limit. The UI modules are formatted with: ruff format --line-length 120 guihguih_cyber/desktop.py guihguih_cyber/app.py
 line-length = 200
-extend-exclude = ["build", "dist"]
+# pe_features/features.py is vendored (Apache-2.0) and kept as close to upstream as possible; models/ are dev scripts.
+extend-exclude = ["build", "dist", "guihguih_cyber/pe_features/features.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
@@ -48,3 +51,4 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
 ignore_missing_imports = true
+exclude = ["guihguih_cyber/pe_features/features\\.py"]

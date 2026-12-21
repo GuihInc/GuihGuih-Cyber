@@ -15,3 +15,7 @@ dist/
 build/
 .DS_Store
 
+
+# Local AI training artifacts (large, reproducible with models/*.py)
+/data/
+/build/

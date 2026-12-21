@@ -74,6 +74,22 @@ def scan_path(
     max_clean_entries: int = MAX_CLEAN_ENTRIES,
     engines: Sequence[Engine] = (),
 ) -> dict:
+    try:
+        return _scan_path(root, cancel, progress, max_clean_entries, engines)
+    finally:
+        for engine in engines:  # engines may hold a worker process (the local AI); always release it
+            close = getattr(engine, "close", None)
+            if callable(close):
+                close()
+
+
+def _scan_path(
+    root: Path | str,
+    cancel: Event | None = None,
+    progress=None,
+    max_clean_entries: int = MAX_CLEAN_ENTRIES,
+    engines: Sequence[Engine] = (),
+) -> dict:
     root = Path(root).expanduser().absolute()
     started = datetime.now(UTC).isoformat()
     started_clock = time.monotonic()

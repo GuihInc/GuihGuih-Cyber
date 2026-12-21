@@ -6,7 +6,7 @@
 | M2 | Monitoramento + quarentena | Monitora apenas pastas permitidas, apresenta alertas, restaura arquivo sem perda após confirmação |
 | M3 | Regras locais complementares | Integração opcional YARA-X/ClamAV, executada offline e com licenças verificadas (ClamAV via `clamd` local e YARA-X com pacotes de regras do usuário e verificação de licença: implementados; sem regras empacotadas). Também implementados: vassoura com quarentena por movimento e integração de leitura com antivírus nativos (Defender, Gatekeeper/XProtect, AppArmor/SELinux) |
 | M4 | Ransomware e backup | Detecta cenários simulados, reduz falso alerta e restaura backups de teste (pendente; existe apenas um alerta heurístico experimental para rajadas de alterações) |
-| M5 | IA própria | Pipeline reprodutível, origem licenciada de dados, métricas publicadas, inferência local verificável |
+| M5 | IA própria | Pipeline reprodutível, origem licenciada de dados, métricas publicadas, inferência local verificável (pipeline, inferência ONNX local e modelo de AMOSTRA assinado: implementados; modelo VALIDADO e IA nos instaladores: pendentes, ver docs/AI.md) |
 | M6 | Eventos de IP/rede | Lê logs simulados e reais autorizados, correlaciona, não confunde IP com identidade |
 | M7 | Adapters de SO + celular | Declara capacidades por SO; acesso móvel somente autenticado e pareado |
 | M8 | Distribuição segura | Builds, assinatura quando possível, atualização verificada, auditoria, regressão e manuais |
