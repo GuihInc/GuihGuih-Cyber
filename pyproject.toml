@@ -29,6 +29,7 @@ guihguih_cyber = ["assets/logo.png"]
 
 [tool.ruff]
 target-version = "py312"
+# Lint limit. The UI modules are formatted with: ruff format --line-length 120 guihguih_cyber/desktop.py guihguih_cyber/app.py
 line-length = 200
 extend-exclude = ["build", "dist"]
 
@@ -36,10 +37,6 @@ extend-exclude = ["build", "dist"]
 select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
-# Legacy UI modules use dense one-line statements; reformatting them without
-# UI tests is riskier than the style gain. Real errors (F, B, I, UP) still apply.
-"guihguih_cyber/desktop.py" = ["E701", "E702", "E501"]
-"guihguih_cyber/app.py" = ["E701", "E702", "E501"]
 # Long SQL statements read better on one line.
 "guihguih_cyber/storage.py" = ["E501"]
 

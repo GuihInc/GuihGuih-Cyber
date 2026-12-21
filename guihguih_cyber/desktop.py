@@ -52,15 +52,15 @@ class MainWindow(QMainWindow):
         self.resize(1120, 730)
         self.setMinimumSize(870, 625)
         self.store = store if store is not None else HistoryStore()
-        self.quarantine = quarantine if quarantine is not None else Quarantine(self.store, key_provider=KeyringProvider())
+        self.quarantine = (
+            quarantine if quarantine is not None else Quarantine(self.store, key_provider=KeyringProvider())
+        )
         self.signals = Signals()
         self.signals.completed.connect(self.show_report)
         self.signals.monitor_event.connect(self.monitor_event)
         self.signals.ransomware_alert.connect(self.show_ransomware_alert)
         self.cancel = threading.Event()
-        self.ransomware_detector = ChangeBurstDetector(
-            threshold=self._ransomware_threshold_preference()
-        )
+        self.ransomware_detector = ChangeBurstDetector(threshold=self._ransomware_threshold_preference())
         self.monitor = FolderMonitor(
             self._on_monitored_change,
             interval=self._monitor_interval_preference(),
@@ -95,8 +95,19 @@ class MainWindow(QMainWindow):
         sidebar_layout.addSpacing(22)
         nav = QListWidget()
         nav.setObjectName("navigation")
-        nav.addItems(["Visão geral", "Verificação", "Monitoramento", "Quarentena",
-                      "Histórico", "GuihGuih AI", "Rede", "Ransomware", "Configurações"])
+        nav.addItems(
+            [
+                "Visão geral",
+                "Verificação",
+                "Monitoramento",
+                "Quarentena",
+                "Histórico",
+                "GuihGuih AI",
+                "Rede",
+                "Ransomware",
+                "Configurações",
+            ]
+        )
         nav.setAccessibleName("Navegação principal")
         nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sidebar_layout.addWidget(nav, 1)
@@ -167,36 +178,108 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(32, 26, 32, 24)
         lay.setSpacing(14)
         lay.addWidget(self._title("Verificação", "Selecione um arquivo ou uma pasta para analisar."))
-        row = QHBoxLayout(); self.quick_button = QPushButton("Selecionar pasta…"); self.quick_button.clicked.connect(lambda: self.choose_scan(folder=True)); row.addWidget(self.quick_button)
+        row = QHBoxLayout()
+        self.quick_button = QPushButton("Selecionar pasta…")
+        self.quick_button.clicked.connect(lambda: self.choose_scan(folder=True))
+        row.addWidget(self.quick_button)
         self.quick_button.setObjectName("primary")
-        full = QPushButton("Verificar pasta pessoal"); full.clicked.connect(self.scan_home); row.addWidget(full)
-        custom = QPushButton("Selecionar arquivo…"); custom.clicked.connect(lambda: self.choose_scan(folder=False)); row.addWidget(custom)
-        cancel = QPushButton("Cancelar"); cancel.clicked.connect(self.cancel.set); row.addWidget(cancel)
+        full = QPushButton("Verificar pasta pessoal")
+        full.clicked.connect(self.scan_home)
+        row.addWidget(full)
+        custom = QPushButton("Selecionar arquivo…")
+        custom.clicked.connect(lambda: self.choose_scan(folder=False))
+        row.addWidget(custom)
+        cancel = QPushButton("Cancelar")
+        cancel.clicked.connect(self.cancel.set)
+        row.addWidget(cancel)
         lay.addLayout(row)
-        self.summary = QLabel("Nenhuma verificação nesta sessão"); self.summary.setObjectName("muted"); lay.addWidget(self.summary)
-        self.results = QTableWidget(0, 4); self.results.setHorizontalHeaderLabels(["Estado", "Arquivo", "SHA-256", "Detecção / motivo"]); self.results.horizontalHeader().setStretchLastSection(True); self.results.horizontalHeader().setSectionResizeMode(1, self.results.horizontalHeader().ResizeMode.Stretch); lay.addWidget(self.results, 1)
+        self.summary = QLabel("Nenhuma verificação nesta sessão")
+        self.summary.setObjectName("muted")
+        lay.addWidget(self.summary)
+        self.results = QTableWidget(0, 4)
+        self.results.setHorizontalHeaderLabels(["Estado", "Arquivo", "SHA-256", "Detecção / motivo"])
+        self.results.horizontalHeader().setStretchLastSection(True)
+        self.results.horizontalHeader().setSectionResizeMode(1, self.results.horizontalHeader().ResizeMode.Stretch)
+        lay.addWidget(self.results, 1)
         note = QLabel("Sem achados: nenhuma regra local correspondeu aos arquivos analisados.")
         note.setObjectName("muted")
         note.setWordWrap(True)
         lay.addWidget(note)
         self.stack.addWidget(scan_page)
 
-        self.monitor_page = QWidget(); ml = QVBoxLayout(self.monitor_page); ml.setContentsMargins(32,28,32,24); ml.addWidget(self._title("Monitoramento de pastas", "Somente caminhos adicionados explicitamente"))
-        controls = QHBoxLayout(); add = QPushButton("Adicionar pasta"); add.clicked.connect(self.add_monitor_folder); controls.addWidget(add); start = QPushButton("Iniciar"); start.clicked.connect(self.start_monitor); controls.addWidget(start); stop = QPushButton("Parar"); stop.clicked.connect(self.stop_monitor); controls.addWidget(stop); ml.addLayout(controls)
-        self.mon_status = QLabel("Desligado"); ml.addWidget(self.mon_status); self.mon_events = QListWidget(); ml.addWidget(self.mon_events, 1)
+        self.monitor_page = QWidget()
+        ml = QVBoxLayout(self.monitor_page)
+        ml.setContentsMargins(32, 28, 32, 24)
+        ml.addWidget(self._title("Monitoramento de pastas", "Somente caminhos adicionados explicitamente"))
+        controls = QHBoxLayout()
+        add = QPushButton("Adicionar pasta")
+        add.clicked.connect(self.add_monitor_folder)
+        controls.addWidget(add)
+        start = QPushButton("Iniciar")
+        start.clicked.connect(self.start_monitor)
+        controls.addWidget(start)
+        stop = QPushButton("Parar")
+        stop.clicked.connect(self.stop_monitor)
+        controls.addWidget(stop)
+        ml.addLayout(controls)
+        self.mon_status = QLabel("Desligado")
+        ml.addWidget(self.mon_status)
+        self.mon_events = QListWidget()
+        ml.addWidget(self.mon_events, 1)
         self.stack.addWidget(self.monitor_page)
 
-        self.quarantine_page = QWidget(); ql = QVBoxLayout(self.quarantine_page); ql.setContentsMargins(32,28,32,24); ql.addWidget(self._title("Quarentena reversível", "Cópia criptografada no disco, com a chave no cofre do sistema; não apaga a origem"))
-        quarantine_controls = QHBoxLayout(); qadd = QPushButton("Adicionar cópia à quarentena…"); qadd.clicked.connect(self.quarantine_file); quarantine_controls.addWidget(qadd); restore = QPushButton("Restaurar selecionado…"); restore.clicked.connect(self.restore_selected); quarantine_controls.addWidget(restore); purge = QPushButton("Excluir cópia selecionada…"); purge.clicked.connect(self.purge_selected); quarantine_controls.addWidget(purge); ql.addLayout(quarantine_controls)
-        self.qtable = QTableWidget(0, 4); self.qtable.setHorizontalHeaderLabels(["ID", "Origem", "SHA-256", "Proteção"]); self.qtable.horizontalHeader().setStretchLastSection(True); self.qtable.horizontalHeader().setSectionResizeMode(1, self.qtable.horizontalHeader().ResizeMode.Stretch); ql.addWidget(self.qtable,1); self.stack.addWidget(self.quarantine_page)
+        self.quarantine_page = QWidget()
+        ql = QVBoxLayout(self.quarantine_page)
+        ql.setContentsMargins(32, 28, 32, 24)
+        ql.addWidget(
+            self._title(
+                "Quarentena reversível",
+                "Cópia criptografada no disco, com a chave no cofre do sistema; não apaga a origem",
+            )
+        )
+        quarantine_controls = QHBoxLayout()
+        qadd = QPushButton("Adicionar cópia à quarentena…")
+        qadd.clicked.connect(self.quarantine_file)
+        quarantine_controls.addWidget(qadd)
+        restore = QPushButton("Restaurar selecionado…")
+        restore.clicked.connect(self.restore_selected)
+        quarantine_controls.addWidget(restore)
+        purge = QPushButton("Excluir cópia selecionada…")
+        purge.clicked.connect(self.purge_selected)
+        quarantine_controls.addWidget(purge)
+        ql.addLayout(quarantine_controls)
+        self.qtable = QTableWidget(0, 4)
+        self.qtable.setHorizontalHeaderLabels(["ID", "Origem", "SHA-256", "Proteção"])
+        self.qtable.horizontalHeader().setStretchLastSection(True)
+        self.qtable.horizontalHeader().setSectionResizeMode(1, self.qtable.horizontalHeader().ResizeMode.Stretch)
+        ql.addWidget(self.qtable, 1)
+        self.stack.addWidget(self.quarantine_page)
 
-        for title, detail in [("Histórico", "Sessões SQLite locais"), ("GuihGuih AI", "Experimental · sem modelo treinado"), ("Rede", "Não implementado")]:
-            page = QWidget(); pl = QVBoxLayout(page); pl.setContentsMargins(32,28,32,24); pl.addWidget(self._title(title, detail))
+        for title, detail in [
+            ("Histórico", "Sessões SQLite locais"),
+            ("GuihGuih AI", "Experimental · sem modelo treinado"),
+            ("Rede", "Não implementado"),
+        ]:
+            page = QWidget()
+            pl = QVBoxLayout(page)
+            pl.setContentsMargins(32, 28, 32, 24)
+            pl.addWidget(self._title(title, detail))
             if title == "Histórico":
-                self.history = QTableWidget(0,5); self.history.setHorizontalHeaderLabels(["Sessão", "Data UTC", "Caminho", "Arquivos", "Achados"]); self.history.horizontalHeader().setStretchLastSection(True); self.history.horizontalHeader().setSectionResizeMode(2, self.history.horizontalHeader().ResizeMode.Stretch); pl.addWidget(self.history,1)
+                self.history = QTableWidget(0, 5)
+                self.history.setHorizontalHeaderLabels(["Sessão", "Data UTC", "Caminho", "Arquivos", "Achados"])
+                self.history.horizontalHeader().setStretchLastSection(True)
+                self.history.horizontalHeader().setSectionResizeMode(
+                    2, self.history.horizontalHeader().ResizeMode.Stretch
+                )
+                pl.addWidget(self.history, 1)
             else:
-                note = QLabel(self._feature_note(title)); note.setWordWrap(True); note.setObjectName("muted"); note.setProperty("class", "featureNote"); pl.addWidget(note)
-            pl.addStretch(); self.stack.addWidget(page)
+                note = QLabel(self._feature_note(title))
+                note.setWordWrap(True)
+                note.setObjectName("muted")
+                note.setProperty("class", "featureNote")
+                pl.addWidget(note)
+            pl.addStretch()
+            self.stack.addWidget(page)
         self._build_ransomware_page()
         self._build_settings_page()
         nav.setCurrentRow(0)
@@ -223,10 +306,12 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(32, 28, 32, 24)
         layout.setSpacing(16)
-        layout.addWidget(self._title(
-            "Monitor de alterações rápidas",
-            "Heurística local experimental para pastas que você adicionou ao Monitoramento",
-        ))
+        layout.addWidget(
+            self._title(
+                "Monitor de alterações rápidas",
+                "Heurística local experimental para pastas que você adicionou ao Monitoramento",
+            )
+        )
         status = self._card(
             "ALERTA LOCAL · SEM BLOQUEIO",
             "Detecção de rajadas de alterações",
@@ -311,24 +396,40 @@ class MainWindow(QMainWindow):
         self.monitor_interval.addItem("5 segundos · menor uso de recursos", 5.0)
         active_interval = self._monitor_interval_preference()
         self.monitor_interval.setCurrentIndex(
-            next(i for i in range(self.monitor_interval.count()) if self.monitor_interval.itemData(i) == active_interval)
+            next(
+                i for i in range(self.monitor_interval.count()) if self.monitor_interval.itemData(i) == active_interval
+            )
         )
-        form.addRow("Frequência do polling (só quando os eventos do sistema não estiverem disponíveis)", self.monitor_interval)
+        form.addRow(
+            "Frequência do polling (só quando os eventos do sistema não estiverem disponíveis)", self.monitor_interval
+        )
         self.ransomware_threshold = QComboBox()
         self.ransomware_threshold.addItem("10 arquivos diferentes em 10 s · sensível", 10)
         self.ransomware_threshold.addItem("20 arquivos diferentes em 10 s · equilibrado", 20)
         self.ransomware_threshold.addItem("50 arquivos diferentes em 10 s · menos alertas", 50)
         active_threshold = self._ransomware_threshold_preference()
         self.ransomware_threshold.setCurrentIndex(
-            next(i for i in range(self.ransomware_threshold.count()) if self.ransomware_threshold.itemData(i) == active_threshold)
+            next(
+                i
+                for i in range(self.ransomware_threshold.count())
+                if self.ransomware_threshold.itemData(i) == active_threshold
+            )
         )
         form.addRow("Alertar a partir de", self.ransomware_threshold)
         self.history_retention = QComboBox()
-        for days, label in ((30, "30 dias"), (90, "90 dias"), (180, "180 dias · padrão"), (365, "1 ano"), (0, "Sem limite")):
+        for days, label in (
+            (30, "30 dias"),
+            (90, "90 dias"),
+            (180, "180 dias · padrão"),
+            (365, "1 ano"),
+            (0, "Sem limite"),
+        ):
             self.history_retention.addItem(label, days)
         self.history_retention.setCurrentIndex(self.history_retention.findData(self.store.retention_days()))
         form.addRow("Manter histórico de verificações e alertas por", self.history_retention)
-        self.settings_feedback = QLabel("A preferência é salva neste dispositivo e vale para o monitoramento configurado.")
+        self.settings_feedback = QLabel(
+            "A preferência é salva neste dispositivo e vale para o monitoramento configurado."
+        )
         self.settings_feedback.setObjectName("muted")
         self.settings_feedback.setWordWrap(True)
         form.addRow(self.settings_feedback)
@@ -355,7 +456,9 @@ class MainWindow(QMainWindow):
         self.store.set_preference("history_retention_days", str(retention))
         removed = self.store.apply_retention()
         self.refresh_history()
-        retention_text = "histórico sem limite de tempo" if retention == 0 else f"histórico mantido por {retention} dias"
+        retention_text = (
+            "histórico sem limite de tempo" if retention == 0 else f"histórico mantido por {retention} dias"
+        )
         if removed["scans"] or removed["alerts"]:
             retention_text += f" ({removed['scans']} verificações e {removed['alerts']} alertas antigos removidos; a quarentena não é afetada)"
         self.settings_feedback.setText(
@@ -371,30 +474,63 @@ class MainWindow(QMainWindow):
         label = QLabel()
         label.setFixedSize(size, size)
         label.setAccessibleName("Logo oficial do GuihGuih Cyber")
-        label.setPixmap(QPixmap(str(LOGO_PATH)).scaled(
-            size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-        ))
+        label.setPixmap(
+            QPixmap(str(LOGO_PATH)).scaled(
+                size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+        )
         return label
 
     def _title(self, title, subtitle):
-        box = QWidget(); layout = QVBoxLayout(box); layout.setContentsMargins(0,0,0,12); h = QLabel(title); h.setObjectName("title"); s = QLabel(subtitle); s.setObjectName("muted"); layout.addWidget(h); layout.addWidget(s); return box
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 12)
+        h = QLabel(title)
+        h.setObjectName("title")
+        s = QLabel(subtitle)
+        s.setObjectName("muted")
+        layout.addWidget(h)
+        layout.addWidget(s)
+        return box
 
     def _card(self, kicker, title, detail):
-        box = QFrame(); box.setObjectName("card"); layout = QVBoxLayout(box); a=QLabel(kicker); a.setObjectName("accent"); b=QLabel(title); b.setObjectName("cardTitle"); c=QLabel(detail); c.setObjectName("muted"); layout.addWidget(a); layout.addWidget(b); layout.addWidget(c); return box
+        box = QFrame()
+        box.setObjectName("card")
+        layout = QVBoxLayout(box)
+        a = QLabel(kicker)
+        a.setObjectName("accent")
+        b = QLabel(title)
+        b.setObjectName("cardTitle")
+        c = QLabel(detail)
+        c.setObjectName("muted")
+        layout.addWidget(a)
+        layout.addWidget(b)
+        layout.addWidget(c)
+        return box
 
     def _feature_note(self, title):
-        notes = {"GuihGuih AI": f"Estado: {MODEL_STATUS}. Extração estática experimental disponível; nenhum modelo foi treinado ou validado, então não há classificação de IA.", "Rede": "Coleta de eventos de serviços autorizados, reputação e bloqueio não implementados.", "Ransomware": "Detecção comportamental e backups versionados não implementados."}
+        notes = {
+            "GuihGuih AI": f"Estado: {MODEL_STATUS}. Extração estática experimental disponível; nenhum modelo foi treinado ou validado, então não há classificação de IA.",
+            "Rede": "Coleta de eventos de serviços autorizados, reputação e bloqueio não implementados.",
+            "Ransomware": "Detecção comportamental e backups versionados não implementados.",
+        }
         return notes.get(title, "")
 
     def choose_scan(self, folder):
-        path = QFileDialog.getExistingDirectory(self, "Selecionar pasta") if folder else QFileDialog.getOpenFileName(self, "Selecionar arquivo")[0]
-        if path: self.start_scan(path)
+        path = (
+            QFileDialog.getExistingDirectory(self, "Selecionar pasta")
+            if folder
+            else QFileDialog.getOpenFileName(self, "Selecionar arquivo")[0]
+        )
+        if path:
+            self.start_scan(path)
 
     def scan_home(self):
         self.start_scan(str(Path.home()))
 
     def start_scan(self, path):
-        self.cancel.clear(); self.summary.setText("Verificando…")
+        self.cancel.clear()
+        self.summary.setText("Verificando…")
         threading.Thread(target=self._scan_worker, args=(path,), daemon=True).start()
 
     def _scan_worker(self, path):
@@ -405,15 +541,34 @@ class MainWindow(QMainWindow):
     def show_report(self, report):
         self.results.setRowCount(0)
         for result in report["files"]:
-            row=self.results.rowCount(); self.results.insertRow(row)
-            reason="; ".join(f"{f['rule_id']}: {f['explanation']}" for f in result["findings"])
-            for col, value in enumerate([result["status"], result["path"], result["sha256"] or "—", reason or result["error"] or "Nenhuma regra acionada"]): self.results.setItem(row,col,QTableWidgetItem(str(value)))
-        self.summary.setText(f"Varredura #{report['scan_id']} · {report['files_scanned']} arquivos · {report['finding_count']} achados · {report['error_count']} erros" + (" · cancelada" if report["cancelled"] else "") + (f" · lista exibe só parte dos arquivos limpos ({report['clean_entries_omitted']} omitidos)" if report.get("clean_entries_omitted") else ""))
+            row = self.results.rowCount()
+            self.results.insertRow(row)
+            reason = "; ".join(f"{f['rule_id']}: {f['explanation']}" for f in result["findings"])
+            for col, value in enumerate(
+                [
+                    result["status"],
+                    result["path"],
+                    result["sha256"] or "—",
+                    reason or result["error"] or "Nenhuma regra acionada",
+                ]
+            ):
+                self.results.setItem(row, col, QTableWidgetItem(str(value)))
+        self.summary.setText(
+            f"Varredura #{report['scan_id']} · {report['files_scanned']} arquivos · {report['finding_count']} achados · {report['error_count']} erros"
+            + (" · cancelada" if report["cancelled"] else "")
+            + (
+                f" · lista exibe só parte dos arquivos limpos ({report['clean_entries_omitted']} omitidos)"
+                if report.get("clean_entries_omitted")
+                else ""
+            )
+        )
         self.refresh_history()
 
     def refresh_history(self):
-        if not hasattr(self, "history"): return
-        rows=self.store.recent_scans(100); self.history.setRowCount(0)
+        if not hasattr(self, "history"):
+            return
+        rows = self.store.recent_scans(100)
+        self.history.setRowCount(0)
         if rows:
             latest = rows[0]
             state = " · cancelada" if latest["cancelled"] else ""
@@ -421,67 +576,117 @@ class MainWindow(QMainWindow):
                 f"#{latest['id']} · {latest['files_scanned']} arquivos · {latest['findings']} achados{state}"
             )
         for item in rows:
-            row=self.history.rowCount(); self.history.insertRow(row)
-            for col, key in enumerate(["id","started_at","root_path","files_scanned","findings"]): self.history.setItem(row,col,QTableWidgetItem(str(item[key])))
+            row = self.history.rowCount()
+            self.history.insertRow(row)
+            for col, key in enumerate(["id", "started_at", "root_path", "files_scanned", "findings"]):
+                self.history.setItem(row, col, QTableWidgetItem(str(item[key])))
 
     def add_monitor_folder(self):
-        path=QFileDialog.getExistingDirectory(self,"Adicionar pasta monitorada")
+        path = QFileDialog.getExistingDirectory(self, "Adicionar pasta monitorada")
         if path:
-            try: self.monitor.add_folder(path); self.mon_events.addItem(f"Pasta permitida: {path}")
-            except (OSError, ValueError) as exc: QMessageBox.warning(self,"Pasta inválida",str(exc))
+            try:
+                self.monitor.add_folder(path)
+                self.mon_events.addItem(f"Pasta permitida: {path}")
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Pasta inválida", str(exc))
 
     def start_monitor(self):
         try:
             self.monitor.start()
             self.mon_status.setText(f"Ativo · {self.monitor.describe()}")
-            self.ransomware_status.setText(f"Heurística ativa · observando mudanças em arquivos nas pastas escolhidas ({self.monitor.describe()}).")
-        except ValueError as exc: QMessageBox.information(self,"Monitoramento",str(exc))
+            self.ransomware_status.setText(
+                f"Heurística ativa · observando mudanças em arquivos nas pastas escolhidas ({self.monitor.describe()})."
+            )
+        except ValueError as exc:
+            QMessageBox.information(self, "Monitoramento", str(exc))
 
     def stop_monitor(self):
         self.monitor.stop()
         self.mon_status.setText("Desligado")
         self.ransomware_status.setText("Monitoramento desligado; os alertas heurísticos estão pausados.")
 
-    def monitor_event(self, path): self.mon_events.addItem(f"Alteração: {path} · considere executar uma verificação")
+    def monitor_event(self, path):
+        self.mon_events.addItem(f"Alteração: {path} · considere executar uma verificação")
 
     def refresh_quarantine(self):
-        if not hasattr(self,"qtable"): return
-        rows=self.quarantine.items(); self.qtable.setRowCount(0)
+        if not hasattr(self, "qtable"):
+            return
+        rows = self.quarantine.items()
+        self.qtable.setRowCount(0)
         for item in rows:
-            row=self.qtable.rowCount(); self.qtable.insertRow(row)
-            for col,key in enumerate(["id","original_path","sha256"]): self.qtable.setItem(row,col,QTableWidgetItem(item[key]))
-            protection = "Criptografada (AES-256-GCM)" if item.get("encryption") == ENCRYPTION_V1 else "Sem criptografia (cópia antiga)"
-            self.qtable.setItem(row,3,QTableWidgetItem(protection))
+            row = self.qtable.rowCount()
+            self.qtable.insertRow(row)
+            for col, key in enumerate(["id", "original_path", "sha256"]):
+                self.qtable.setItem(row, col, QTableWidgetItem(item[key]))
+            protection = (
+                "Criptografada (AES-256-GCM)"
+                if item.get("encryption") == ENCRYPTION_V1
+                else "Sem criptografia (cópia antiga)"
+            )
+            self.qtable.setItem(row, 3, QTableWidgetItem(protection))
 
     def quarantine_file(self):
-        path=QFileDialog.getOpenFileName(self,"Escolher arquivo para copiar à quarentena")[0]
-        if not path: return
-        answer=QMessageBox.warning(self,"Confirmar cópia",f"Será criada uma cópia protegida. O arquivo original permanecerá no local.\n\n{path}",QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes: return
-        try: self.quarantine.quarantine_copy(path,confirmed=True); self.refresh_quarantine()
-        except Exception as exc: QMessageBox.critical(self,"Quarentena",str(exc))
+        path = QFileDialog.getOpenFileName(self, "Escolher arquivo para copiar à quarentena")[0]
+        if not path:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Confirmar cópia",
+            f"Será criada uma cópia protegida. O arquivo original permanecerá no local.\n\n{path}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.quarantine.quarantine_copy(path, confirmed=True)
+            self.refresh_quarantine()
+        except Exception as exc:
+            QMessageBox.critical(self, "Quarentena", str(exc))
 
     def restore_selected(self):
-        row=self.qtable.currentRow()
-        if row < 0: return
-        item_id=self.qtable.item(row,0).text(); target=QFileDialog.getSaveFileName(self,"Restaurar cópia em novo caminho")[0]
-        if not target: return
-        answer=QMessageBox.warning(self,"Confirmar restauração",f"Restaurar a cópia para:\n{target}",QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes: return
-        try: self.quarantine.restore_copy(item_id,target,confirmed=True); QMessageBox.information(self,"Restauração","Cópia restaurada com hash verificado.")
-        except Exception as exc: QMessageBox.critical(self,"Restauração",str(exc))
+        row = self.qtable.currentRow()
+        if row < 0:
+            return
+        item_id = self.qtable.item(row, 0).text()
+        target = QFileDialog.getSaveFileName(self, "Restaurar cópia em novo caminho")[0]
+        if not target:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Confirmar restauração",
+            f"Restaurar a cópia para:\n{target}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.quarantine.restore_copy(item_id, target, confirmed=True)
+            QMessageBox.information(self, "Restauração", "Cópia restaurada com hash verificado.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Restauração", str(exc))
 
     def purge_selected(self):
-        row=self.qtable.currentRow()
-        if row < 0: return
-        item_id=self.qtable.item(row,0).text()
-        answer=QMessageBox.warning(self,"Confirmar exclusão da cópia","Apenas a cópia guardada na quarentena será excluída, sem possibilidade de desfazer. O arquivo original não é alterado.",QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes: return
-        try: self.quarantine.purge_copy(item_id,confirmed=True); self.refresh_quarantine()
-        except Exception as exc: QMessageBox.critical(self,"Quarentena",str(exc))
+        row = self.qtable.currentRow()
+        if row < 0:
+            return
+        item_id = self.qtable.item(row, 0).text()
+        answer = QMessageBox.warning(
+            self,
+            "Confirmar exclusão da cópia",
+            "Apenas a cópia guardada na quarentena será excluída, sem possibilidade de desfazer. O arquivo original não é alterado.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.quarantine.purge_copy(item_id, confirmed=True)
+            self.refresh_quarantine()
+        except Exception as exc:
+            QMessageBox.critical(self, "Quarentena", str(exc))
 
     def closeEvent(self, event):
-        self.monitor.stop(); event.accept()
+        self.monitor.stop()
+        event.accept()
 
 
 STYLE = """
@@ -559,4 +764,5 @@ def main():
     sys.exit(app.exec())
 
 
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    main()
