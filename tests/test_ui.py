@@ -311,3 +311,88 @@ def test_ai_settings_fail_safe_and_trust_key_flow(window, store, tmp_path, monke
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(junk), "")))
     window.trust_ai_key()
     assert len(window.error_dialogs) == 1 and len(list(store.path.parent.glob("models/trusted_keys/*.pub"))) == 1
+
+
+def test_overview_button_scans_the_system_after_confirmation(window, qtbot, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import guihguih_cyber.desktop as desktop
+
+    root = tmp_path / "fakesys"
+    root.mkdir()
+    (root / "a.txt").write_text("hello")
+    (root / "skipme").mkdir()
+    (root / "skipme" / "b.txt").write_text("hidden")
+    monkeypatch.setattr(desktop, "system_scan", lambda **kw: SimpleNamespace(label="o Windows", root=root, exclude=(root / "skipme",)))
+    assert window.system_scan_button.text() == "Varrer " + system_scan_label()
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: NO))
+    window.start_system_scan()
+    assert window.results.rowCount() == 0 and not window._scanning  # declining starts nothing
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: YES))
+    with qtbot.waitSignal(window.signals.completed, timeout=10000):
+        window.start_system_scan()
+    assert window.nav.currentRow() == 1
+    assert [window.results.item(r, 1).text().endswith("a.txt") for r in range(window.results.rowCount())] == [True]
+    assert "1 arquivos" in window.summary.text() and not window._scanning
+
+
+def system_scan_label():
+    from guihguih_cyber.syscan import system_scan
+
+    return system_scan().label
+
+
+def test_second_scan_is_refused_while_one_runs(window, monkeypatch):
+    window._scanning = True
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.append(a[2])))
+    window.start_scan("/nonexistent")
+    assert shown and "andamento" in shown[0]
+
+
+def test_ai_page_without_setup_is_honest_and_does_not_enable_anything(window, store, monkeypatch):
+    import guihguih_cyber.desktop as desktop
+
+    monkeypatch.setattr(desktop, "sample_dir", lambda: None)
+    window.refresh_ai_page()
+    assert "Sem modelo" in window.ai_page_status.text() and not window.ai_activate_button.isEnabled()
+    assert store.get_preference("ai_enabled", "0") == "0"
+
+
+def test_ai_page_reports_missing_packages(window, monkeypatch):
+    import guihguih_cyber.desktop as desktop
+
+    monkeypatch.setattr(desktop, "missing_packages", lambda: ["onnxruntime"])
+    window.refresh_ai_page()
+    assert "Indisponível" in window.ai_page_status.text() and "onnxruntime" in window.ai_page_detail.text()
+    assert not window.ai_activate_button.isEnabled() and not window.ai_test_button.isEnabled()
+
+
+def test_ai_page_activation_flow_with_the_shipped_sample(window, store, monkeypatch, tmp_path):
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("pefile")
+    from guihguih_cyber.ai_setup import SAMPLE_KEY, sample_dir
+    from guihguih_cyber.model_bundle import key_fingerprint_of_file
+    from guihguih_cyber.pe_features.selftest import minimal_pe
+
+    source = sample_dir()
+    assert source is not None
+    seen = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: seen.append(a[2]) or NO))
+    window.activate_ai()
+    assert key_fingerprint_of_file(source / SAMPLE_KEY) in seen[0] and "AMOSTRA" in seen[0]
+    assert store.get_preference("ai_enabled", "0") == "0"  # declining changes nothing
+    answer(monkeypatch, YES)
+    window.activate_ai()
+    assert store.get_preference("ai_enabled", "0") == "1" and window.ai_enabled.isChecked()
+    assert "Ativa" in window.ai_page_status.text() and window.ai_test_button.isEnabled()
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.append(a[2])))
+    sample_pe = tmp_path / "tiny.exe"
+    sample_pe.write_bytes(minimal_pe())
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(sample_pe), "")))
+    window.test_ai_file()
+    assert "Nota de risco" in shown[-1] and "abaixo do limiar" in shown[-1]
+    window.deactivate_ai()
+    assert store.get_preference("ai_enabled", "0") == "0" and "desligada" in window.ai_page_status.text()
+    assert not window.error_dialogs

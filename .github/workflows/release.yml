@@ -50,6 +50,7 @@ jobs:
     runs-on: windows-2025
     env:
       APP_VERSION: ${{ needs.version.outputs.number }}
+      GUIHGUIH_REQUIRE_AI: "1"  # the packaged startup check fails if the local AI does not work in the package
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,7 +64,7 @@ jobs:
       - run: python -m pytest
       - run: python packaging/make_icons.py
       - name: Build standalone executable
-        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --collect-all yara_x --onefile --windowed --name GuihGuihCyber --icon build/branding/app.ico --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
+        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --collect-all yara_x --collect-binaries onnxruntime --hidden-import onnxruntime --hidden-import numpy --hidden-import pefile --exclude-module onnx --exclude-module onnxmltools --exclude-module sympy --collect-all guihguih_cyber.pe_features --hidden-import guihguih_cyber.pe_features.worker --hidden-import guihguih_cyber.pe_features.selftest --hidden-import guihguih_cyber.ai_setup --onefile --windowed --name GuihGuihCyber --icon build/branding/app.ico --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" --add-data "models/sample:ai-sample" desktop_launcher.py
       - name: Build Windows installer
         shell: pwsh
         run: |
@@ -85,7 +86,7 @@ jobs:
           $install = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $installDir) -Wait -PassThru -WindowStyle Hidden
           if ($install.ExitCode -ne 0) { throw "App installer failed ($($install.ExitCode))" }
           $app = Start-Process -FilePath (Join-Path $installDir 'GuihGuihCyber.exe') -ArgumentList '--check-startup' -PassThru -WindowStyle Hidden
-          if (-not $app.WaitForExit(90000)) {
+          if (-not $app.WaitForExit(240000)) {
               Stop-Process -Id $app.Id -Force
               throw 'App startup timed out'
           }
@@ -110,6 +111,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       APP_VERSION: ${{ needs.version.outputs.number }}
+      GUIHGUIH_REQUIRE_AI: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -131,7 +133,7 @@ jobs:
           GUIHGUIH_REQUIRE_UI_TESTS: "1"
       - run: python packaging/make_icons.py
       - name: Build standalone executable
-        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --collect-all yara_x --onefile --windowed --name GuihGuihCyber --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
+        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --collect-all yara_x --collect-binaries onnxruntime --hidden-import onnxruntime --hidden-import numpy --hidden-import pefile --exclude-module onnx --exclude-module onnxmltools --exclude-module sympy --collect-all guihguih_cyber.pe_features --hidden-import guihguih_cyber.pe_features.worker --hidden-import guihguih_cyber.pe_features.selftest --hidden-import guihguih_cyber.ai_setup --onefile --windowed --name GuihGuihCyber --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" --add-data "models/sample:ai-sample" desktop_launcher.py
       - name: Build and check AppImage, DEB, and RPM
         shell: bash
         run: |
@@ -175,9 +177,9 @@ jobs:
           mkdir -p "$deb_root" "$rpm_root"
           dpkg-deb --extract "$deb" "$deb_root"
           rpm2cpio "$rpm" | (cd "$rpm_root" && cpio -id --quiet)
-          timeout 90s "$deb_root/opt/guihguih-cyber/GuihGuihCyber" --check-startup
-          timeout 90s "$rpm_root/opt/guihguih-cyber/GuihGuihCyber" --check-startup
-          APPIMAGE_EXTRACT_AND_RUN=1 timeout 90s "$image" --check-startup
+          timeout 240s "$deb_root/opt/guihguih-cyber/GuihGuihCyber" --check-startup
+          timeout 240s "$rpm_root/opt/guihguih-cyber/GuihGuihCyber" --check-startup
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 240s "$image" --check-startup
       - name: Create checksums
         run: (cd dist && sha256sum *.AppImage *.deb *.rpm > SHA256SUMS-linux-x64.txt)
       - uses: actions/upload-artifact@v7
@@ -204,6 +206,7 @@ jobs:
     env:
       APP_VERSION: ${{ needs.version.outputs.number }}
       APP_ARCH: ${{ matrix.arch }}
+      GUIHGUIH_REQUIRE_AI: ${{ matrix.arch == 'arm64' && '1' || '0' }}  # no ONNX Runtime wheel for macOS Intel
     steps:
       - uses: actions/checkout@v7
         with:
@@ -217,12 +220,18 @@ jobs:
       - run: python -m pytest
       - run: python packaging/make_icons.py
       - name: Build macOS app bundle
-        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --collect-all yara_x --onedir --windowed --name GuihGuihCyber --osx-bundle-identifier com.guihinc.guihguihcyber --icon build/branding/app.icns --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
+        run: |
+          # The ONNX Runtime has no wheel for macOS Intel: there the app ships without the local AI (it reports itself unavailable).
+          AI=""
+          if python -c "import onnxruntime" 2>/dev/null; then
+            AI="--collect-binaries onnxruntime --hidden-import onnxruntime --hidden-import numpy --hidden-import pefile --exclude-module onnx --exclude-module onnxmltools --exclude-module sympy --collect-all guihguih_cyber.pe_features --hidden-import guihguih_cyber.pe_features.worker --hidden-import guihguih_cyber.pe_features.selftest --hidden-import guihguih_cyber.ai_setup --add-data models/sample:ai-sample"
+          fi
+          pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --collect-all yara_x $AI --onedir --windowed --name GuihGuihCyber --osx-bundle-identifier com.guihinc.guihguihcyber --icon build/branding/app.icns --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
       - name: Check packaged app startup
         run: |
           python - <<'PY'
           import subprocess
-          subprocess.run(["dist/GuihGuihCyber.app/Contents/MacOS/GuihGuihCyber", "--check-startup"], check=True, timeout=90)
+          subprocess.run(["dist/GuihGuihCyber.app/Contents/MacOS/GuihGuihCyber", "--check-startup"], check=True, timeout=240)
           PY
       - name: Package DMG, PKG, and app bundle
         run: |

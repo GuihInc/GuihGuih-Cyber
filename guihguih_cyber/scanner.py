@@ -17,6 +17,33 @@ CHUNK_SIZE = 1024 * 1024
 # Clean files kept with their SHA-256 in a report. Findings and errors are always
 # kept; counters stay exact. Bounds memory on very large directory trees.
 MAX_CLEAN_ENTRIES = 10_000
+# Windows "files on demand" placeholders (OneDrive and similar): opening one downloads it, so a scan never opens them.
+_CLOUD_ONLY_ATTRIBUTES = 0x1000 | 0x40000 | 0x400000  # OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
+
+
+def is_cloud_placeholder(file_stat) -> bool:
+    return bool(getattr(file_stat, "st_file_attributes", 0) & _CLOUD_ONLY_ATTRIBUTES)
+
+
+def _walk_files(root: Path, exclude: Sequence[Path | str], report: dict[str, Any]):
+    """Regular files under root. Never follows symlinks or junctions, skips excluded folders and cloud-only placeholders."""
+    excluded = {os.path.normcase(os.path.abspath(p)) for p in exclude}
+    is_junction = getattr(os.path, "isjunction", lambda _p: False)
+    for base, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if os.path.normcase(os.path.join(base, d)) not in excluded and not is_junction(os.path.join(base, d))]
+        for name in names:
+            path = Path(base) / name
+            try:
+                info = path.lstat()
+            except OSError:
+                yield path  # let the file scan report the error
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            if is_cloud_placeholder(info):
+                report["skipped_cloud_only"] += 1
+                continue
+            yield path
 
 
 def _scan_file(path: Path, cancel: Event | None = None, engines: Sequence[Engine] = ()) -> dict:
@@ -73,9 +100,10 @@ def scan_path(
     progress=None,
     max_clean_entries: int = MAX_CLEAN_ENTRIES,
     engines: Sequence[Engine] = (),
+    exclude: Sequence[Path | str] = (),
 ) -> dict:
     try:
-        return _scan_path(root, cancel, progress, max_clean_entries, engines)
+        return _scan_path(root, cancel, progress, max_clean_entries, engines, exclude)
     finally:
         for engine in engines:  # engines may hold a worker process (the local AI); always release it
             close = getattr(engine, "close", None)
@@ -89,6 +117,7 @@ def _scan_path(
     progress=None,
     max_clean_entries: int = MAX_CLEAN_ENTRIES,
     engines: Sequence[Engine] = (),
+    exclude: Sequence[Path | str] = (),
 ) -> dict:
     root = Path(root).expanduser().absolute()
     started = datetime.now(UTC).isoformat()
@@ -106,6 +135,7 @@ def _scan_path(
         "incomplete_count": 0,
         "engines_used": [],
         "engine_notes": [],
+        "skipped_cloud_only": 0,
     }
     # Check each engine once per scan; unavailable ones are skipped and reported.
     active: list[Engine] = []
@@ -126,12 +156,7 @@ def _scan_path(
             report["error_count"] = 1
             report["files"].append({"path": str(root), "sha256": None, "size": 0, "status": "error", "findings": [], "error": "Symlink ignorado por segurança"})
             candidates = []
-        iterator = iter(candidates) if candidates is not None else (
-            p
-            for base, _, names in os.walk(root, followlinks=False)
-            for name in names
-            if (p := Path(base) / name).is_file() and not p.is_symlink()
-        )
+        iterator = iter(candidates) if candidates is not None else _walk_files(root, exclude, report)
         for path in iterator:
             if cancel and cancel.is_set():
                 report["cancelled"] = True
