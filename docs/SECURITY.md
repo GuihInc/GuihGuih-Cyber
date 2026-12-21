@@ -18,6 +18,13 @@
 - UI clara sobre estados: 'monitoramento de pastas' não significa 'bloqueio de malware antes da execução'.
 - O sistema não deve interromper, substituir ou desabilitar antivírus nativo em versões iniciais.
 
+## Quarentena criptografada
+- Cada cópia nova é cifrada com AES-256-GCM em blocos de 1 MiB. A chave do arquivo vem de HKDF-SHA256 sobre a chave mestra e um sal aleatório por arquivo; cada bloco é autenticado com sua posição e um indicador de último bloco, o que detecta alteração, reordenação e truncamento.
+- A chave mestra (32 bytes) fica no cofre do sistema (Windows Credential Manager, macOS Keychain, Linux Secret Service) pela biblioteca `keyring`. O app não grava essa chave em disco e não cria uma nova durante a restauração.
+- Falha em modo seguro: sem cofre, a quarentena recusa copiar; uma cópia adulterada ou sem a chave não é restaurada. Após copiar, a cópia é decifrada e comparada com o hash da origem.
+- Dependência: `cryptography` fica abaixo da versão 49 porque as versões 49 e seguintes não publicam roda para macOS Intel, e compilar contra o OpenSSL do sistema quebra o pacote (`_SSL_get0_group_name`). Reavaliar quando houver roda universal2 ou se o build Intel for descontinuado.
+- Limites: protege o conteúdo em repouso contra leitura direta do disco por quem não acessa o cofre do usuário; não protege contra malware rodando como o mesmo usuário com acesso ao cofre. Nomes de arquivo originais continuam no banco SQLite local, sem criptografia. Cópias anteriores à criptografia permanecem em texto aberto.
+
 ## Heurística experimental de alterações rápidas
 - O monitor emite um alerta local quando detecta mudanças em muitos arquivos distintos dentro de uma janela fixa de 10 segundos.
 - A observação é feita por polling nas pastas que o usuário adicionou explicitamente; ela pode atrasar ou não observar eventos e pode gerar falsos positivos.

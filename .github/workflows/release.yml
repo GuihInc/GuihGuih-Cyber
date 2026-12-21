@@ -63,7 +63,7 @@ jobs:
       - run: python -m pytest
       - run: python packaging/make_icons.py
       - name: Build standalone executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name GuihGuihCyber --icon build/branding/app.ico --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
+        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --onefile --windowed --name GuihGuihCyber --icon build/branding/app.ico --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
       - name: Build Windows installer
         shell: pwsh
         run: |
@@ -131,7 +131,7 @@ jobs:
           GUIHGUIH_REQUIRE_UI_TESTS: "1"
       - run: python packaging/make_icons.py
       - name: Build standalone executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name GuihGuihCyber --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
+        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --onefile --windowed --name GuihGuihCyber --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
       - name: Build and check AppImage, DEB, and RPM
         shell: bash
         run: |
@@ -217,7 +217,7 @@ jobs:
       - run: python -m pytest
       - run: python packaging/make_icons.py
       - name: Build macOS app bundle
-        run: pyinstaller --noconfirm --clean --onedir --windowed --name GuihGuihCyber --osx-bundle-identifier com.guihinc.guihguihcyber --icon build/branding/app.icns --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
+        run: pyinstaller --noconfirm --clean --copy-metadata keyring --collect-submodules keyring.backends --onedir --windowed --name GuihGuihCyber --osx-bundle-identifier com.guihinc.guihguihcyber --icon build/branding/app.icns --add-data "guihguih_cyber/assets/logo.png:guihguih_cyber/assets" desktop_launcher.py
       - name: Check packaged app startup
         run: |
           python - <<'PY'

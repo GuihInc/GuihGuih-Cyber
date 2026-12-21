@@ -3,13 +3,14 @@
 import errno
 import hashlib
 import os
-import shutil
 import stat
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .storage import HistoryStore
+from .vault import ENCRYPTION_NONE, ENCRYPTION_V1, KeyProvider, KeyUnavailableError, StreamEncryptor, VaultError, decrypt_chunks
 
 
 class QuarantineError(RuntimeError):
@@ -17,17 +18,42 @@ class QuarantineError(RuntimeError):
 
 
 class Quarantine:
-    def __init__(self, store: HistoryStore, directory: Path | None = None):
+    """Copy-based quarantine.
+
+    With a ``key_provider`` new copies are encrypted at rest (AES-256-GCM, key
+    in the OS vault) and quarantining fails when the key is unavailable, rather
+    than silently storing plaintext. Without one, copies are stored in plaintext
+    (tests and legacy use only; the desktop app always passes a provider).
+    Copies made by earlier versions stay readable as plaintext.
+    """
+
+    def __init__(self, store: HistoryStore, directory: Path | None = None, key_provider: KeyProvider | None = None):
         self.store = store
         self.directory = directory or store.path.parent / "quarantine"
         self.directory.mkdir(parents=True, exist_ok=True)
+        self.key_provider = key_provider
 
-    @staticmethod
-    def _hash(path: Path) -> str:
+    def _plain_blocks(self, path: Path, encryption: str) -> Iterator[bytes]:
+        """Yield the original content of a stored copy, decrypting when needed."""
+        if encryption == ENCRYPTION_NONE:
+            with path.open("rb") as handle:
+                yield from iter(lambda: handle.read(1024 * 1024), b"")
+            return
+        if encryption != ENCRYPTION_V1:
+            raise QuarantineError("Formato de proteção da cópia não suportado por esta versão.")
+        if self.key_provider is None:
+            raise QuarantineError("Esta cópia está criptografada e nenhum cofre de chaves está configurado.")
+        try:
+            key = self.key_provider.get_key(create=False)
+            with path.open("rb") as handle:
+                yield from decrypt_chunks(key, handle)
+        except (KeyUnavailableError, VaultError) as exc:
+            raise QuarantineError(str(exc)) from exc
+
+    def _hash(self, path: Path, encryption: str = ENCRYPTION_NONE) -> str:
         digest = hashlib.sha256()
-        with path.open("rb") as source:
-            for block in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(block)
+        for block in self._plain_blocks(path, encryption):
+            digest.update(block)
         return digest.hexdigest()
 
     def items(self, *, include_purged: bool = False) -> list[dict]:
@@ -50,6 +76,14 @@ class Quarantine:
             raise QuarantineError(f"Origem indisponível: {exc}") from exc
         if not stat.S_ISREG(source_info.st_mode):
             raise QuarantineError("A origem precisa ser um arquivo regular, sem symlink")
+        encryption = ENCRYPTION_NONE
+        key = b""
+        if self.key_provider is not None:
+            try:
+                key = self.key_provider.get_key(create=True)
+            except KeyUnavailableError as exc:
+                raise QuarantineError(f"{exc} Nada foi copiado.") from exc
+            encryption = ENCRYPTION_V1
         item_id = uuid.uuid4().hex
         destination = self.directory / f"{item_id}.quarantined"
         try:
@@ -60,14 +94,20 @@ class Quarantine:
                 before = os.fstat(src.fileno())
                 if not stat.S_ISREG(before.st_mode):
                     raise QuarantineError("A origem deixou de ser arquivo regular")
+                encryptor = StreamEncryptor(key, dst) if encryption == ENCRYPTION_V1 else None
                 for block in iter(lambda: src.read(1024 * 1024), b""):
                     source_digest.update(block)
-                    dst.write(block)
+                    if encryptor:
+                        encryptor.write(block)
+                    else:
+                        dst.write(block)
+                if encryptor:
+                    encryptor.finish()
                 after_fd = os.fstat(src.fileno())
                 dst.flush()
                 os.fsync(dst.fileno())
             after_path = source.lstat()
-            copied_hash = self._hash(destination)
+            copied_hash = self._hash(destination, encryption)  # decrypts: proves the copy is recoverable
             content_changed = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
                 after_fd.st_dev, after_fd.st_ino, after_fd.st_size, after_fd.st_mtime_ns)
             path_swapped = (before.st_dev, before.st_ino) != (after_path.st_dev, after_path.st_ino)
@@ -75,12 +115,20 @@ class Quarantine:
                 destination.unlink(missing_ok=True)
                 raise QuarantineError("O arquivo mudou durante a cópia; nenhuma ação aplicada")
             destination.chmod(stat.S_IRUSR | stat.S_IWUSR)
-            row = {"id": item_id, "original_path": str(source), "stored_path": str(destination), "sha256": copied_hash, "created_at": datetime.now(UTC).isoformat(), "state": "stored_copy"}
+            row = {
+                "id": item_id,
+                "original_path": str(source),
+                "stored_path": str(destination),
+                "sha256": copied_hash,
+                "created_at": datetime.now(UTC).isoformat(),
+                "state": "stored_copy",
+                "encryption": encryption,
+            }
             db = self.store._connect()
             try:
                 db.execute(
-                    "INSERT INTO quarantine(id, original_path, stored_path, sha256, created_at, state) "
-                    "VALUES(:id, :original_path, :stored_path, :sha256, :created_at, :state)",
+                    "INSERT INTO quarantine(id, original_path, stored_path, sha256, created_at, state, encryption) "
+                    "VALUES(:id, :original_path, :stored_path, :sha256, :created_at, :state, :encryption)",
                     row,
                 )
                 # Same transaction as the row, so a failed audit never leaves a
@@ -104,14 +152,19 @@ class Quarantine:
         if row is None or row["state"] != "stored_copy":
             raise QuarantineError("Item de quarentena não encontrado")
         source = Path(row["stored_path"])
-        if self._hash(source) != row["sha256"]:
+        encryption = row.get("encryption", ENCRYPTION_NONE)
+        if self._hash(source, encryption) != row["sha256"]:
             raise QuarantineError("Hash da cópia não confere; restauração interrompida")
         target = Path(destination).expanduser().absolute()
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(target.name + f".{uuid.uuid4().hex}.tmp")
         try:
-            shutil.copyfile(source, temporary)
-            if self._hash(temporary) != row["sha256"]:
+            digest = hashlib.sha256()
+            with temporary.open("xb") as out:
+                for block in self._plain_blocks(source, encryption):
+                    digest.update(block)
+                    out.write(block)
+            if digest.hexdigest() != row["sha256"]:
                 raise QuarantineError("Hash da restauração não confere")
             # Hard-link publication is atomic and fails if another process created target.
             try:

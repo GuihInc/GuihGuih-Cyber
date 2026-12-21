@@ -42,7 +42,7 @@ Os testes de interface rodam a janela real em modo offscreen (`pytest-qt`). No L
 - Consultas e uploads para serviços externos de reputação não fazem parte do aplicativo.
 - GuihGuih AI: extração estática experimental, sem modelo treinado ou classificação.
 - YARA/ClamAV, eventos de rede, detecção abrangente de ransomware, backups versionados e proteção pré-execução ainda não implementados.
-- Quarentena cria uma cópia e mantém o original; criptografia em repouso não está implementada.
+- Quarentena cria uma cópia e mantém o original. As cópias novas são criptografadas em repouso (AES-256-GCM, em blocos, com verificação de integridade) e a chave fica no cofre de credenciais do sistema, nunca em arquivo. Requisitos: Windows Credential Manager, macOS Keychain ou, no Linux, um Secret Service ativo (GNOME Keyring ou KWallet). Sem cofre disponível, a quarentena recusa copiar (não grava em texto aberto). Se a chave for apagada do cofre, as cópias criptografadas não podem ser recuperadas. Cópias feitas por versões anteriores continuam sem criptografia e aparecem assim na lista.
 - Microsoft Defender e demais proteções nativas não são alterados.
 - A CI executa os testes automatizados em Windows, Linux e macOS. Consulte a página da versão para os pacotes disponíveis.
 
