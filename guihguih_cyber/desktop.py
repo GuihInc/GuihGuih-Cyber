@@ -230,7 +230,7 @@ class MainWindow(QMainWindow):
         status = self._card(
             "ALERTA LOCAL · SEM BLOQUEIO",
             "Detecção de rajadas de alterações",
-            "Avisa quando muitos arquivos são criados ou alterados rapidamente. O monitor usa polling e pode não observar todas as operações.",
+            "Avisa quando muitos arquivos são criados ou alterados rapidamente. O monitor usa eventos do sistema quando disponíveis (ou polling) e pode não observar todas as operações.",
         )
         layout.addWidget(status)
         self.ransomware_status = QLabel("Aguardando alterações nas pastas monitoradas.")
@@ -302,7 +302,7 @@ class MainWindow(QMainWindow):
         form.setContentsMargins(18, 16, 18, 16)
         form.setHorizontalSpacing(24)
         form.setVerticalSpacing(12)
-        heading = QLabel("Frequência do monitoramento")
+        heading = QLabel("Monitoramento")
         heading.setObjectName("cardTitle")
         form.addRow(heading)
         self.monitor_interval = QComboBox()
@@ -313,7 +313,7 @@ class MainWindow(QMainWindow):
         self.monitor_interval.setCurrentIndex(
             next(i for i in range(self.monitor_interval.count()) if self.monitor_interval.itemData(i) == active_interval)
         )
-        form.addRow("Verificar pastas autorizadas a cada", self.monitor_interval)
+        form.addRow("Frequência do polling (só quando os eventos do sistema não estiverem disponíveis)", self.monitor_interval)
         self.ransomware_threshold = QComboBox()
         self.ransomware_threshold.addItem("10 arquivos diferentes em 10 s · sensível", 10)
         self.ransomware_threshold.addItem("20 arquivos diferentes em 10 s · equilibrado", 20)
@@ -359,7 +359,7 @@ class MainWindow(QMainWindow):
         if removed["scans"] or removed["alerts"]:
             retention_text += f" ({removed['scans']} verificações e {removed['alerts']} alertas antigos removidos; a quarentena não é afetada)"
         self.settings_feedback.setText(
-            f"Preferências salvas: polling a cada {self.monitor_interval.currentData():g} s; "
+            f"Preferências salvas: polling (se necessário) a cada {self.monitor_interval.currentData():g} s; "
             f"alerta a partir de {self.ransomware_threshold.currentData()} alterações por 10 s; "
             f"{retention_text}."
         )
@@ -433,8 +433,8 @@ class MainWindow(QMainWindow):
     def start_monitor(self):
         try:
             self.monitor.start()
-            self.mon_status.setText("Ativo · alterações detectadas por polling local")
-            self.ransomware_status.setText("Heurística ativa · observando mudanças em arquivos nas pastas escolhidas.")
+            self.mon_status.setText(f"Ativo · {self.monitor.describe()}")
+            self.ransomware_status.setText(f"Heurística ativa · observando mudanças em arquivos nas pastas escolhidas ({self.monitor.describe()}).")
         except ValueError as exc: QMessageBox.information(self,"Monitoramento",str(exc))
 
     def stop_monitor(self):
@@ -541,6 +541,12 @@ def main():
         except Exception as exc:  # pragma: no cover - packaging problem
             raise SystemExit(f"Bibliotecas do cofre de chaves ausentes no pacote: {exc}") from exc
         with TemporaryDirectory(prefix="guihguih-startup-") as directory:
+            probe = FolderMonitor(lambda path: None)
+            probe.add_folder(directory)
+            probe.start()
+            probe.stop()
+            if probe.events_import_failed:  # packaging problem, not an environment limit
+                raise SystemExit(f"Biblioteca de eventos de arquivos ausente no pacote: {probe.fallback_reason}")
             window = MainWindow(HistoryStore(Path(directory) / "history.sqlite3"))
             window.show()
             app.processEvents()

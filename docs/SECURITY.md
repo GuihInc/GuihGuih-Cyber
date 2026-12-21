@@ -27,7 +27,7 @@
 
 ## Heurística experimental de alterações rápidas
 - O monitor emite um alerta local quando detecta mudanças em muitos arquivos distintos dentro de uma janela fixa de 10 segundos.
-- A observação é feita por polling nas pastas que o usuário adicionou explicitamente; ela pode atrasar ou não observar eventos e pode gerar falsos positivos.
+- A observação é feita nas pastas que o usuário adicionou explicitamente, por eventos do sistema (`watchdog`) ou, se eles não puderem iniciar, por polling; a interface informa o modo ativo. Em ambos os modos ela pode atrasar, perder eventos (por exemplo, estouro da fila do inotify, discos de rede ou arquivos de vida muito curta) e gerar falsos positivos.
 - O alerta não bloqueia processos, não coloca arquivos em quarentena e não restaura dados. Não representa proteção anti-ransomware completa.
 - O registro contém horário, regra e contagem, sem gravar os caminhos envolvidos.
 

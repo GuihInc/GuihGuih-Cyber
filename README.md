@@ -36,9 +36,11 @@ Os testes de interface rodam a janela real em modo offscreen (`pytest-qt`). No L
 
 ## Recursos e limites
 
-- Funcionais: scanner manual, hash SHA-256, regras heurísticas explicáveis, cancelamento, histórico SQLite, monitoramento por polling em pastas escolhidas pelo usuário e quarentena por cópia com hash e restauração confirmada sem sobrescrita.
-- Configurações: intervalo do polling (1, 2 ou 5 s) e sensibilidade do alerta de mudanças rápidas, persistidos localmente.
-- Monitor experimental contra rajadas: alerta quando vários arquivos distintos em pastas monitoradas mudam em 10 s. É heurístico, depende do polling, pode gerar falsos positivos e não bloqueia nem restaura arquivos; não equivale a proteção anti-ransomware.
+**Monitoramento de pastas.** O monitor usa as notificações do próprio sistema (inotify no Linux, FSEvents no macOS e ReadDirectoryChangesW no Windows) pela biblioteca `watchdog`. Se esse mecanismo não puder iniciar (limite de observadores do inotify, sistema de arquivos sem suporte, biblioteca ausente), ele passa a fazer polling, e a tela de Monitoramento mostra qual modo está realmente ativo e o motivo da troca. Nos dois modos o monitoramento é reativo: avisa depois da alteração, não bloqueia nada e pode perder arquivos de vida muito curta. No Linux, pastas com muitos subdiretórios podem exigir aumentar `fs.inotify.max_user_watches`; discos de rede costumam não gerar eventos.
+
+- Funcionais: scanner manual, hash SHA-256, regras heurísticas explicáveis, cancelamento, histórico SQLite, monitoramento de pastas escolhidas pelo usuário (eventos do sistema, com polling como alternativa) e quarentena por cópia com hash e restauração confirmada sem sobrescrita.
+- Configurações: intervalo do polling (1, 2 ou 5 s; só vale quando os eventos do sistema não estão disponíveis) e sensibilidade do alerta de mudanças rápidas, persistidos localmente.
+- Monitor experimental contra rajadas: alerta quando vários arquivos distintos em pastas monitoradas mudam em 10 s. É heurístico, depende de o monitor observar os eventos (por eventos do sistema ou polling), pode gerar falsos positivos e não bloqueia nem restaura arquivos; não equivale a proteção anti-ransomware.
 - Consultas e uploads para serviços externos de reputação não fazem parte do aplicativo.
 - GuihGuih AI: extração estática experimental, sem modelo treinado ou classificação.
 - YARA/ClamAV, eventos de rede, detecção abrangente de ransomware, backups versionados e proteção pré-execução ainda não implementados.
