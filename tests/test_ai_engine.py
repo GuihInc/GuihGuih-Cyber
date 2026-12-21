@@ -10,6 +10,7 @@ import os
 import sys
 
 import pytest
+from hang_worker import hang_worker
 
 for module in ("onnxruntime", "onnx", "numpy", "pefile"):
     try:
@@ -173,7 +174,8 @@ def test_missing_packages_and_frozen_installers_are_reported(setup, monkeypatch)
 
 
 def test_extraction_timeout_is_an_error_not_clean(setup, tmp_path):
-    engine = setup(timeout_seconds=0.01)  # the worker cannot even start that fast
+    engine = setup(timeout_seconds=1.0)
+    engine._extractor._target = hang_worker  # takes the bytes and never answers
     with pytest.raises(EngineError, match="interrompida"):
         scan_bytes(engine, tmp_path, pe_like(9000))
     assert engine._extractor._process is None  # the stuck worker was killed
@@ -192,7 +194,8 @@ def test_scanner_integration_flags_marks_incomplete_and_closes_workers(setup, tm
     assert report["engines_used"] == ["IA local"]
     assert engine._extractor._process is None  # scan_path released the worker process
 
-    slow = setup(timeout_seconds=0.01)
+    slow = setup(timeout_seconds=1.0)
+    slow._extractor._target = hang_worker
     report = scan_path(folder, engines=[slow])
     assert {os.path.basename(i["path"]): i["status"] for i in report["files"]}["big.exe"] == "incomplete"
 

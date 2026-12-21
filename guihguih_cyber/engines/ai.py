@@ -46,8 +46,9 @@ def missing_packages() -> list[str]:
 class _Extractor:
     """One long-lived child process that turns file bytes into a feature vector."""
 
-    def __init__(self, timeout: float):
+    def __init__(self, timeout: float, target: Any = None):
         self.timeout = timeout
+        self._target = target  # tests only: a stand-in worker; production always uses the real one
         self._process: Any = None
         self._connection: Any = None
 
@@ -56,7 +57,7 @@ class _Extractor:
 
         context = multiprocessing.get_context("spawn")
         parent, child = context.Pipe()
-        target = importlib.import_module("guihguih_cyber.pe_features.worker").worker_main
+        target = self._target or importlib.import_module("guihguih_cyber.pe_features.worker").worker_main
         process = context.Process(target=target, args=(child,), daemon=True)
         process.start()
         child.close()
