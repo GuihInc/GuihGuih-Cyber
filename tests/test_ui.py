@@ -269,3 +269,23 @@ def test_native_protection_button_fills_status(window):
     window.show_native_protection()
     text = window.native_status.text()
     assert "✔" in text or "✖" in text  # the host OS always yields at least one observed item
+
+
+def test_yara_settings_flow(window, store, tmp_path):
+    pytest.importorskip("yara_x")
+    import json
+
+    pack = tmp_path / "rules" / "demo"
+    pack.mkdir(parents=True)
+    (pack / "pack.json").write_text(json.dumps({"name": "demo", "version": "1", "license": "MIT"}))
+    (pack / "r.yar").write_text('rule t { strings: $a = "GUIHGUIH-YARA-SYNTHETIC-0001" condition: $a }')
+    window.yara_enabled.setChecked(True)
+    window.yara_dir.setText(str(tmp_path / "rules"))
+    window.save_yara_settings()
+    assert store.get_preference("yara_enabled") == "1" and "YARA-X ativo" in window.yara_status.text()
+    window.yara_licenses.setText("Apache-2.0")  # MIT no longer accepted
+    window.save_yara_settings()
+    assert "indisponível" in window.yara_status.text() and "licença" in window.yara_status.text()
+    window.yara_dir.setText("")
+    window.save_yara_settings()
+    assert "Escolha a pasta" in window.yara_status.text()

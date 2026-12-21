@@ -1,0 +1,2 @@
+[console_scripts]
+guihguih-cyber = guihguih_cyber.desktop:main

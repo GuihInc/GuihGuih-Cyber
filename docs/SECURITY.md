@@ -33,6 +33,13 @@
 - Escopo: verificação sob demanda após o arquivo existir. Sem bloqueio pré-execução. Nenhuma exclusão é criada no Microsoft Defender.
 - Testes: protocolo contra um `clamd` falso em loopback e um `clamd` real com uma assinatura sintética inofensiva (apenas Linux). Windows e macOS não foram testados contra um `clamd` real.
 
+## YARA-X
+
+- Desligado por padrão. Nenhuma regra vem com o app e nenhuma é baixada; o usuário escolhe a pasta.
+- Cada pacote precisa de `pack.json` com licença SPDX na lista aceita (padrão permissivo, editável). Expressões com parênteses não são verificáveis e são recusadas; `A OR B` vale se alguma alternativa for aceita, `A AND B` exige todas. A licença é uma declaração do autor do pacote: o app confere que existe e é aceita, não que é verdadeira.
+- Limites: 500 arquivos de regra, 2 MiB por arquivo e 20 MiB no total; arquivos escaneados até 25 MiB e 10 s cada. Falha, tempo esgotado ou limite resultam em `incomplete`, nunca em limpo. `include` desativado; links simbólicos ignorados; metadados das regras são sanitizados (sem caracteres de controle, tamanho limitado) antes de aparecer na tela.
+- O teste de timeout contra uma regra patológica real passa mesmo quando a regra termina rápido; o mapeamento de timeout para `incomplete` é verificado com um scanner simulado.
+
 ## Vassoura, lista de confiança e antivírus do sistema
 
 - A vassoura só age com a opção ligada em Configurações e com confirmação a cada uso, mostrando a lista. A remoção do original exige cópia decifrada com hash igual, hash igual ao detectado e mesma identidade do arquivo (dispositivo, inode, tamanho, mtime); symlinks são recusados. Resta uma janela mínima entre a última checagem e a remoção, e arquivos em uso no Windows ficam no lugar.

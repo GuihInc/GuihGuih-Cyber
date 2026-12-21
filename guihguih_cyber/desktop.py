@@ -37,6 +37,7 @@ from .ai import MODEL_STATUS
 from .defender import Defender, DefenderError, merge_detections
 from .engines import Engine, build_engines
 from .engines.clamav import ClamdEngine
+from .engines.yara import DEFAULT_LICENSES, YaraEngine, parse_license_list
 from .monitor import FolderMonitor
 from .native_protection import detect as detect_native_protection
 from .quarantine import Quarantine
@@ -506,6 +507,40 @@ class MainWindow(QMainWindow):
         test_engine.clicked.connect(self.save_engine_settings)
         engine_form.addRow(test_engine)
 
+        yara_heading = QLabel("YARA-X: suas próprias regras (opcional)")
+        yara_heading.setObjectName("cardTitle")
+        engine_form.addRow(yara_heading)
+        yara_note = QLabel(
+            "As regras não vêm com o aplicativo: você escolhe uma pasta com um pacote por subpasta, cada um com pack.json "
+            "(name, version, license SPDX) e arquivos .yar/.yara. Pacotes sem manifesto ou com licença fora da lista "
+            "abaixo são recusados; a licença é a que o autor do pacote declara, o app não consegue prová-la. "
+            "Tudo roda offline, com limite de tamanho e tempo por arquivo. Regras de terceiros geram falsos positivos."
+        )
+        yara_note.setObjectName("muted")
+        yara_note.setWordWrap(True)
+        engine_form.addRow(yara_note)
+        self.yara_enabled = QCheckBox("Usar regras YARA-X nas verificações")
+        self.yara_enabled.setChecked(self.store.get_preference("yara_enabled", "0") == "1")
+        engine_form.addRow(self.yara_enabled)
+        self.yara_dir = QLineEdit(self.store.get_preference("yara_rules_dir", "") or "")
+        self.yara_dir.setPlaceholderText("pasta com os pacotes de regras")
+        browse_yara = QPushButton("Escolher pasta…")
+        browse_yara.clicked.connect(self.choose_yara_dir)
+        folder_row = QHBoxLayout()
+        folder_row.addWidget(self.yara_dir, 1)
+        folder_row.addWidget(browse_yara)
+        engine_form.addRow("Pasta de regras", folder_row)
+        self.yara_licenses = QLineEdit(self.store.get_preference("yara_allowed_licenses", "") or "")
+        self.yara_licenses.setPlaceholderText("padrão: " + ", ".join(sorted(DEFAULT_LICENSES)))
+        engine_form.addRow("Licenças aceitas (SPDX, separadas por vírgula)", self.yara_licenses)
+        self.yara_status = QLabel("YARA-X desativado.")
+        self.yara_status.setObjectName("muted")
+        self.yara_status.setWordWrap(True)
+        engine_form.addRow(self.yara_status)
+        test_yara = QPushButton("Testar regras e salvar")
+        test_yara.clicked.connect(self.save_yara_settings)
+        engine_form.addRow(test_yara)
+
         defender_heading = QLabel("Microsoft Defender (Windows)")
         defender_heading.setObjectName("cardTitle")
         engine_form.addRow(defender_heading)
@@ -592,6 +627,30 @@ class MainWindow(QMainWindow):
             scan = " · pode ser acionado para verificar pastas" if item.on_demand_scan else ""
             lines.append(f"{mark} {item.name}: {item.detail}{scan}")
         self.native_status.setText("\n".join(lines))
+
+    def choose_yara_dir(self):
+        path = QFileDialog.getExistingDirectory(self, "Pasta com os pacotes de regras YARA")
+        if path:
+            self.yara_dir.setText(path)
+
+    def save_yara_settings(self):
+        directory = self.yara_dir.text().strip()
+        licenses = self.yara_licenses.text().strip()
+        self.store.set_preference("yara_enabled", "1" if self.yara_enabled.isChecked() else "0")
+        self.store.set_preference("yara_rules_dir", directory)
+        self.store.set_preference("yara_allowed_licenses", licenses)
+        if not directory:
+            self.yara_status.setText("Escolha a pasta de regras. Sem ela o YARA-X não é usado.")
+            self.yara_status.setStyleSheet("color:#ff9d9d;" if self.yara_enabled.isChecked() else "")
+            return
+        status = YaraEngine(directory, parse_license_list(licenses)).status()
+        if status.available:
+            prefix = "YARA-X ativo" if self.yara_enabled.isChecked() else "YARA-X desativado (regras válidas)"
+            self.yara_status.setText(f"{prefix} · {status.detail}")
+            self.yara_status.setStyleSheet("color:#80ffd1;" if self.yara_enabled.isChecked() else "")
+        else:
+            self.yara_status.setText(f"YARA-X indisponível: {status.detail}. Requisitos: {status.requirements}")
+            self.yara_status.setStyleSheet("color:#ff9d9d;")
 
     def save_defender_settings(self):
         self.store.set_preference("defender_scan_enabled", "1" if self.defender_enabled.isChecked() else "0")
@@ -1020,6 +1079,12 @@ def main():
                 raise RuntimeError(f"nenhum cofre de credenciais carregado ({backend})")
         except Exception as exc:  # pragma: no cover - packaging problem
             raise SystemExit(f"Bibliotecas do cofre de chaves ausentes no pacote: {exc}") from exc
+        try:
+            import yara_x  # noqa: F401  # packaging probe only: nothing is compiled or scanned
+        except ModuleNotFoundError as exc:
+            raise SystemExit(f"Biblioteca YARA-X ausente no pacote: {exc}") from exc
+        except Exception:  # e.g. macOS older than the wheel's minimum: the engine reports itself unavailable
+            pass
         with TemporaryDirectory(prefix="guihguih-startup-") as directory:
             probe = FolderMonitor(lambda path: None)
             probe.add_folder(directory)
