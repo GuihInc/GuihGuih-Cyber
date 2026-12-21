@@ -16,7 +16,7 @@ for module in ("onnxruntime", "onnx", "numpy", "pefile"):
     try:
         __import__(module)
     except ImportError:
-        if os.environ.get("GUIHGUIH_REQUIRE_AI"):
+        if os.environ.get("GUIHGUIH_REQUIRE_AI") == "1":
             raise
         pytest.skip(f"{module} não disponível neste sistema (a IA local é opcional)", allow_module_level=True)
 

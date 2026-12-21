@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-if not os.environ.get("GUIHGUIH_REQUIRE_AI"):
+if os.environ.get("GUIHGUIH_REQUIRE_AI") != "1":
     pytest.importorskip("onnxruntime")
 pytest.importorskip("pefile")
 
