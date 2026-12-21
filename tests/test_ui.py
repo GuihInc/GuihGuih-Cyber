@@ -1,0 +1,160 @@
+"""End-to-end tests of the PySide6 window, driven offscreen with pytest-qt.
+
+Modal dialogs are replaced by stubs, so the tests click the same handlers the
+buttons call. Set GUIHGUIH_REQUIRE_UI_TESTS=1 (CI does) to fail instead of
+skip when Qt cannot be imported.
+"""
+
+import os
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+try:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+except ImportError:
+    if os.environ.get("GUIHGUIH_REQUIRE_UI_TESTS"):
+        raise
+    pytest.skip("PySide6/Qt não disponível neste ambiente", allow_module_level=True)
+
+from guihguih_cyber.desktop import MainWindow
+from guihguih_cyber.storage import HistoryStore
+
+YES = QMessageBox.StandardButton.Yes
+NO = QMessageBox.StandardButton.No
+
+
+@pytest.fixture
+def store(tmp_path):
+    return HistoryStore(tmp_path / "history.sqlite3")
+
+
+@pytest.fixture
+def window(qtbot, store, monkeypatch):
+    shown = []  # messages of error dialogs; tests assert it stays empty
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: shown.append(a[2] if len(a) > 2 else "")))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    win = MainWindow(store)
+    win.error_dialogs = shown
+    qtbot.addWidget(win)
+    win.show()
+    return win
+
+
+def answer(monkeypatch, button):
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: button))
+
+
+def old_scan(started_at):
+    return {
+        "started_at": started_at.isoformat(), "root_path": "antigo", "files_scanned": 1, "finding_count": 0,
+        "error_count": 0, "cancelled": False,
+        "files": [{"path": "antigo", "sha256": "a" * 64, "size": 1, "status": "clean_by_rules", "findings": [], "error": None}],
+    }
+
+
+def test_window_has_every_page(window):
+    assert window.stack.count() == 9
+    assert window.windowTitle() == "GuihGuih Cyber"
+
+
+def test_scan_shows_finding_and_records_history(window, qtbot, tmp_path):
+    sample = tmp_path / "synthetic.txt"
+    sample.write_bytes(b"prefix EICAR-STANDARD-ANTIVIRUS-TEST-FILE suffix")
+    with qtbot.waitSignal(window.signals.completed, timeout=10000):
+        window.start_scan(str(sample))
+    assert window.results.rowCount() == 1
+    assert window.results.item(0, 0).text() == "finding"
+    assert "DEMO-EICAR" in window.results.item(0, 3).text()
+    assert "1 achados" in window.summary.text()
+    assert window.history.rowCount() == 1
+
+
+def test_report_notice_when_clean_entries_were_omitted(window):
+    report = {
+        "scan_id": 1, "files_scanned": 5, "finding_count": 0, "error_count": 0, "cancelled": False,
+        "clean_entries_omitted": 3, "files": [],
+    }
+    window.show_report(report)
+    assert "3 omitidos" in window.summary.text()
+
+
+def test_quarantine_copy_restore_and_purge_flow(window, monkeypatch, tmp_path):
+    source = tmp_path / "suspect.txt"
+    source.write_bytes(b"synthetic fixture")
+    restored = tmp_path / "restored.txt"
+    answer(monkeypatch, YES)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(source), "")))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(restored), "")))
+
+    window.quarantine_file()
+    assert window.qtable.rowCount() == 1
+    stored = next((tmp_path / "quarantine").glob("*.quarantined"))
+
+    window.qtable.selectRow(0)
+    window.restore_selected()
+    assert restored.read_bytes() == b"synthetic fixture"
+
+    window.purge_selected()
+    assert window.qtable.rowCount() == 0
+    assert source.exists()  # the original is never touched
+    assert not stored.exists()
+    assert window.error_dialogs == []
+
+
+def test_declining_the_confirmation_changes_nothing(window, monkeypatch, tmp_path):
+    source = tmp_path / "suspect.txt"
+    source.write_bytes(b"x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(source), "")))
+    answer(monkeypatch, NO)
+    window.quarantine_file()
+    assert window.qtable.rowCount() == 0
+
+    answer(monkeypatch, YES)
+    window.quarantine_file()
+    window.qtable.selectRow(0)
+    answer(monkeypatch, NO)
+    window.purge_selected()
+    assert window.qtable.rowCount() == 1
+    assert len(list((tmp_path / "quarantine").glob("*.quarantined"))) == 1
+
+
+def test_retention_setting_saves_and_prunes_history(window, store):
+    assert window.history_retention.currentData() == 180
+    store.save_scan(old_scan(datetime.now(UTC) - timedelta(days=100)))
+    window.refresh_history()
+    assert window.history.rowCount() == 1
+
+    window.history_retention.setCurrentIndex(window.history_retention.findData(30))
+    window.save_settings()
+
+    assert store.get_preference("history_retention_days") == "30"
+    assert window.history.rowCount() == 0
+    assert "30 dias" in window.settings_feedback.text()
+    assert "1 verificações" in window.settings_feedback.text()
+
+
+def test_folder_monitor_page_reports_new_files(window, qtbot, monkeypatch, tmp_path):
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(watched)))
+    window.monitor.interval = 0.05
+
+    window.add_monitor_folder()
+    window.start_monitor()
+    try:
+        assert window.mon_status.text().startswith("Ativo")
+        (watched / "novo.txt").write_text("x")
+        qtbot.waitUntil(lambda: any("novo.txt" in window.mon_events.item(i).text() for i in range(window.mon_events.count())), timeout=5000)
+    finally:
+        window.stop_monitor()
+    assert window.mon_status.text() == "Desligado"
+
+
+def test_burst_of_changes_shows_and_persists_an_alert(window, store):
+    window.ransomware_detector.threshold = 3
+    for index in range(3):
+        window._on_monitored_change(f"arquivo-{index}.txt")
+    assert window.ransomware_alerts.count() == 1
+    assert len(store.recent_security_alerts()) == 1
+    assert "Alerta" in window.ransomware_status.text()
