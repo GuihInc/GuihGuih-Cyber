@@ -32,6 +32,8 @@ python -m pytest
 
 Os testes usam fixtures sintéticas. O marcador EICAR utilizado é texto inofensivo, não malware executável.
 
+Os testes de interface rodam a janela real em modo offscreen (`pytest-qt`). No Linux, instale antes as bibliotecas do Qt (`sudo apt install libgl1 libegl1 libxcb-cursor0 libxkbcommon-x11-0`); sem elas o `pytest` não inicia. Para falhar em vez de pular os testes de interface quando o Qt não carregar, defina `GUIHGUIH_REQUIRE_UI_TESTS=1`. Qualidade de código: `ruff check .` e `mypy`.
+
 ## Recursos e limites
 
 - Funcionais: scanner manual, hash SHA-256, regras heurísticas explicáveis, cancelamento, histórico SQLite, monitoramento por polling em pastas escolhidas pelo usuário e quarentena por cópia com hash e restauração confirmada sem sobrescrita.
