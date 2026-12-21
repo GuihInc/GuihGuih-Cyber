@@ -68,6 +68,23 @@ aviso de amostra, **nunca é pré-marcado na vassoura** e não age sozinho.
 - A chave privada que assinou a amostra foi gerada nesta sessão e **apagada logo após assinar**; só a pública está em
   `models/sample/sample-signer.pub`. Para modelos próprios, gere a sua chave com `models/sign.py keygen` e guarde-a.
 
+## Medir falsos alarmes em software seu (`models/measure_fp.py`)
+
+Ferramenta de desenvolvimento, só leitura e sem rede: analisa os PE de pastas que **você** sabe serem legítimas
+(por exemplo `C:\\Windows\\System32` e `C:\\Program Files`) com o mesmo código do app (processo separado, timeout,
+nada é executado) e informa quantos o modelo sinalizaria. Todo arquivo sinalizado conta como falso alarme, então não
+inclua pastas que possam ter malware. Erros de análise são contados à parte, nunca como "limpo".
+
+```bash
+python models/measure_fp.py --bundle models/sample --trusted-keys <pasta com o .pub> \
+    --root "C:\\Windows\\System32" --root "C:\\Program Files" --out fp-report.json
+```
+
+O relatório traz: arquivos avaliados, sinalizados no limiar do modelo, taxa com limite superior de 95% (Wilson),
+quantis das notas, taxa por limiar (0,5 a 0,999) e os arquivos de maior nota (caminho e SHA-256, só para você;
+não publique o arquivo como está). O limite superior importa: com 13 arquivos e 0 alarmes ele ainda é ~23%, ou seja,
+poucos arquivos não provam nada. O critério 2 abaixo exige pelo menos 10.000 PEs distintos.
+
 ## Critérios para chamar um modelo de "validado" (propostos, ainda não cumpridos)
 
 1. Treino com os dados completos de treino de Win32/Win64 (ou amostra maior documentada), não só a amostra.
