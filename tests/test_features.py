@@ -1,7 +1,9 @@
 import hashlib
+import sqlite3
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,7 +11,7 @@ from guihguih_cyber.monitor import FolderMonitor
 from guihguih_cyber.quarantine import Quarantine, QuarantineError
 from guihguih_cyber.ransomware import ChangeBurstDetector
 from guihguih_cyber.scanner import scan_path
-from guihguih_cyber.storage import HistoryStore
+from guihguih_cyber.storage import SCHEMA_VERSION, HistoryStore, StorageError
 
 
 class FeatureTests(unittest.TestCase):
@@ -202,6 +204,88 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(report["clean_entries_omitted"], 3)
         self.assertEqual(len([f for f in report["files"] if f["status"] == "clean_by_rules"]), 2)
         self.assertTrue(any(f["findings"] for f in report["files"]))
+
+    def test_new_database_gets_current_schema_version_and_indexes(self):
+        self.assertEqual(self.store.schema_version(), SCHEMA_VERSION)
+        db = sqlite3.connect(self.store.path)
+        try:
+            indexes = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        finally:
+            db.close()
+        self.assertIn("idx_scans_started_at", indexes)
+
+    def test_unversioned_database_from_earlier_release_is_adopted_without_data_loss(self):
+        path = self.root / "old.sqlite3"
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("INSERT INTO preferences VALUES('monitor_poll_interval','5.0')")
+        db.commit()
+        db.close()  # user_version is 0, as in releases before versioning
+        store = HistoryStore(path)
+        self.assertEqual(store.schema_version(), SCHEMA_VERSION)
+        self.assertEqual(store.get_preference("monitor_poll_interval"), "5.0")
+        store.add_quarantine_audit("x", "quarantined")  # table created by migration
+
+    def test_database_from_a_newer_version_is_refused_untouched(self):
+        path = self.root / "future.sqlite3"
+        db = sqlite3.connect(path)
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+        db.execute("CREATE TABLE marker (x)")
+        db.commit()
+        db.close()
+        with self.assertRaises(StorageError):
+            HistoryStore(path)
+        db = sqlite3.connect(path)
+        try:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            db.close()
+        self.assertEqual(tables, {"marker"})
+
+    def _scan_report(self, started_at, path="p"):
+        return {"started_at": started_at, "root_path": path, "files_scanned": 1, "finding_count": 0, "error_count": 0, "cancelled": False,
+                "files": [{"path": path, "sha256": "a" * 64, "size": 1, "status": "clean_by_rules", "findings": [], "error": None}]}
+
+    def test_retention_removes_old_history_and_alerts_but_keeps_quarantine(self):
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        old = (now - timedelta(days=200)).isoformat()
+        recent = (now - timedelta(days=10)).isoformat()
+        self.store.save_scan(self._scan_report(old, "old"))
+        recent_id = self.store.save_scan(self._scan_report(recent, "recent"))
+        for when in (old, recent):
+            self.store.save_security_alert({"created_at": when, "rule_id": "R", "event_count": 3, "window_seconds": 10.0})
+        source = self.root / "q.txt"
+        source.write_bytes(b"keep")
+        quarantine = Quarantine(self.store, self.root / "q")
+        item = quarantine.quarantine_copy(source, confirmed=True)
+
+        result = self.store.apply_retention(180, now=now)
+
+        self.assertEqual(result, {"scans": 1, "alerts": 1})
+        self.assertEqual([row["id"] for row in self.store.recent_scans()], [recent_id])
+        self.assertEqual(len(self.store.recent_security_alerts()), 1)
+        db = sqlite3.connect(self.store.path)
+        try:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM scan_files").fetchone()[0], 1)
+        finally:
+            db.close()
+        self.assertEqual(len(quarantine.items()), 1)
+        self.assertEqual(len(self.store.quarantine_audit_log(item["id"])), 1)
+
+    def test_retention_zero_keeps_everything_and_invalid_values_are_rejected(self):
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        self.store.save_scan(self._scan_report((now - timedelta(days=4000)).isoformat()))
+        self.assertEqual(self.store.apply_retention(0, now=now), {"scans": 0, "alerts": 0})
+        self.assertEqual(len(self.store.recent_scans()), 1)
+        with self.assertRaises(ValueError):
+            self.store.apply_retention(7, now=now)
+
+    def test_retention_preference_defaults_and_ignores_garbage(self):
+        self.assertEqual(self.store.retention_days(), 180)
+        self.store.set_preference("history_retention_days", "365")
+        self.assertEqual(self.store.retention_days(), 365)
+        self.store.set_preference("history_retention_days", "banana")
+        self.assertEqual(self.store.retention_days(), 180)
 
 
 if __name__ == "__main__":

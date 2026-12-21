@@ -51,6 +51,7 @@ class MainWindow(QMainWindow):
             interval=self._monitor_interval_preference(),
         )
         self._build()
+        self.store.apply_retention()
         self.refresh_history()
         self.refresh_quarantine()
 
@@ -307,6 +308,11 @@ class MainWindow(QMainWindow):
             next(i for i in range(self.ransomware_threshold.count()) if self.ransomware_threshold.itemData(i) == active_threshold)
         )
         form.addRow("Alertar a partir de", self.ransomware_threshold)
+        self.history_retention = QComboBox()
+        for days, label in ((30, "30 dias"), (90, "90 dias"), (180, "180 dias · padrão"), (365, "1 ano"), (0, "Sem limite")):
+            self.history_retention.addItem(label, days)
+        self.history_retention.setCurrentIndex(self.history_retention.findData(self.store.retention_days()))
+        form.addRow("Manter histórico de verificações e alertas por", self.history_retention)
         self.settings_feedback = QLabel("A preferência é salva neste dispositivo e vale para o monitoramento configurado.")
         self.settings_feedback.setObjectName("muted")
         self.settings_feedback.setWordWrap(True)
@@ -330,9 +336,17 @@ class MainWindow(QMainWindow):
         interval = float(self.monitor_interval.currentData())
         self.store.set_preference("monitor_poll_interval", str(interval))
         self.monitor.interval = interval
+        retention = int(self.history_retention.currentData())
+        self.store.set_preference("history_retention_days", str(retention))
+        removed = self.store.apply_retention()
+        self.refresh_history()
+        retention_text = "histórico sem limite de tempo" if retention == 0 else f"histórico mantido por {retention} dias"
+        if removed["scans"] or removed["alerts"]:
+            retention_text += f" ({removed['scans']} verificações e {removed['alerts']} alertas antigos removidos; a quarentena não é afetada)"
         self.settings_feedback.setText(
             f"Preferências salvas: polling a cada {self.monitor_interval.currentData():g} s; "
-            f"alerta a partir de {self.ransomware_threshold.currentData()} alterações por 10 s."
+            f"alerta a partir de {self.ransomware_threshold.currentData()} alterações por 10 s; "
+            f"{retention_text}."
         )
         self.ransomware_detector.threshold = int(self.ransomware_threshold.currentData())
         self.settings_feedback.setStyleSheet("color:#80ffd1;")

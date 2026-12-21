@@ -2,7 +2,39 @@
 
 import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+RETENTION_CHOICES = (0, 30, 90, 180, 365)  # days; 0 keeps everything
+DEFAULT_RETENTION_DAYS = 180
+
+
+class StorageError(RuntimeError):
+    pass
+
+
+# Each migration brings the database from version N to N+1 (list index + 1).
+# Never edit a released migration: append a new one. Statements must be
+# idempotent where a pre-versioning database (user_version 0) may already
+# hold the objects.
+MIGRATIONS: tuple[tuple[str, ...], ...] = (
+    # 1: baseline schema (also adopts databases created before versioning)
+    (
+        "CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, root_path TEXT NOT NULL, files_scanned INTEGER NOT NULL, findings INTEGER NOT NULL, errors INTEGER NOT NULL, cancelled INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS scan_files (id INTEGER PRIMARY KEY, scan_id INTEGER NOT NULL REFERENCES scans(id), path TEXT NOT NULL, sha256 TEXT, size INTEGER NOT NULL, status TEXT NOT NULL, findings_json TEXT NOT NULL, error TEXT)",
+        "CREATE TABLE IF NOT EXISTS quarantine (id TEXT PRIMARY KEY, original_path TEXT NOT NULL, stored_path TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS quarantine_audit (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, item_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS security_alerts (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, rule_id TEXT NOT NULL, event_count INTEGER NOT NULL, window_seconds REAL NOT NULL)",
+    ),
+    # 2: indexes used by the retention cleanup and history lookups
+    (
+        "CREATE INDEX IF NOT EXISTS idx_scans_started_at ON scans(started_at)",
+        "CREATE INDEX IF NOT EXISTS idx_scan_files_scan_id ON scan_files(scan_id)",
+        "CREATE INDEX IF NOT EXISTS idx_security_alerts_created_at ON security_alerts(created_at)",
+    ),
+)
+SCHEMA_VERSION = len(MIGRATIONS)
 
 
 def default_db_path() -> Path:
@@ -27,18 +59,70 @@ class HistoryStore:
         return connection
 
     def _initialize(self):
-        db = self._connect()
+        # Autocommit mode so each migration controls its own transaction.
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
         try:
             db.execute("PRAGMA journal_mode=WAL")
-            db.execute("CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, root_path TEXT NOT NULL, files_scanned INTEGER NOT NULL, findings INTEGER NOT NULL, errors INTEGER NOT NULL, cancelled INTEGER NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS scan_files (id INTEGER PRIMARY KEY, scan_id INTEGER NOT NULL REFERENCES scans(id), path TEXT NOT NULL, sha256 TEXT, size INTEGER NOT NULL, status TEXT NOT NULL, findings_json TEXT NOT NULL, error TEXT)")
-            db.execute("CREATE TABLE IF NOT EXISTS quarantine (id TEXT PRIMARY KEY, original_path TEXT NOT NULL, stored_path TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS quarantine_audit (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, item_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS security_alerts (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, rule_id TEXT NOT NULL, event_count INTEGER NOT NULL, window_seconds REAL NOT NULL)")
+            current = db.execute("PRAGMA user_version").fetchone()[0]
+            if current > SCHEMA_VERSION:
+                raise StorageError(
+                    f"O banco de dados é da versão {current}, mais nova que a suportada ({SCHEMA_VERSION}). "
+                    "Atualize o GuihGuih Cyber; o banco não foi alterado."
+                )
+            for version in range(current, SCHEMA_VERSION):
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    # Another process may have migrated while we waited for the lock.
+                    if db.execute("PRAGMA user_version").fetchone()[0] > version:
+                        db.execute("ROLLBACK")
+                        continue
+                    for statement in MIGRATIONS[version]:
+                        db.execute(statement)
+                    db.execute(f"PRAGMA user_version = {version + 1}")
+                    db.execute("COMMIT")
+                except Exception:
+                    db.execute("ROLLBACK")
+                    raise
+        finally:
+            db.close()
+
+    def schema_version(self) -> int:
+        db = self._connect()
+        try:
+            return db.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            db.close()
+
+    def retention_days(self) -> int:
+        raw = self.get_preference("history_retention_days", str(DEFAULT_RETENTION_DAYS))
+        try:
+            days = int(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_RETENTION_DAYS
+        return days if days in RETENTION_CHOICES else DEFAULT_RETENTION_DAYS
+
+    def apply_retention(self, days: int | None = None, now: datetime | None = None) -> dict:
+        """Delete scan history and security alerts older than ``days`` (0 = keep all).
+
+        The quarantine table and its audit trail are never touched: they
+        describe files that may still be restorable.
+        """
+        days = self.retention_days() if days is None else days
+        if days not in RETENTION_CHOICES:
+            raise ValueError("Período de retenção inválido")
+        result = {"scans": 0, "alerts": 0}
+        if days == 0:
+            return result
+        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+        db = self._connect()
+        try:
+            db.execute("DELETE FROM scan_files WHERE scan_id IN (SELECT id FROM scans WHERE started_at < ?)", (cutoff,))
+            result["scans"] = db.execute("DELETE FROM scans WHERE started_at < ?", (cutoff,)).rowcount
+            result["alerts"] = db.execute("DELETE FROM security_alerts WHERE created_at < ?", (cutoff,)).rowcount
             db.commit()
         finally:
             db.close()
+        return result
 
     def save_scan(self, report: dict) -> int:
         import json
