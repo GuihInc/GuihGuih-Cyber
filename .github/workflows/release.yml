@@ -232,7 +232,16 @@ jobs:
           ditto dist/GuihGuihCyber.app build/dmg-root/GuihGuihCyber.app
           ln -s /Applications build/dmg-root/Applications
           ditto -c -k --sequesterRsrc --keepParent dist/GuihGuihCyber.app "$output.app.zip"
-          hdiutil create -volname "GuihGuih Cyber" -srcfolder build/dmg-root -ov -format UDZO "$output.dmg"
+          # hdiutil sometimes fails with "Resource busy" on hosted runners; retry a few times, then fail for real.
+          for attempt in 1 2 3 4 5; do
+            if hdiutil create -volname "GuihGuih Cyber" -srcfolder build/dmg-root -ov -format UDZO "$output.dmg"; then
+              break
+            fi
+            if [ "$attempt" = 5 ]; then echo "hdiutil failed after $attempt attempts"; exit 1; fi
+            echo "hdiutil attempt $attempt failed; retrying in $((attempt * 15))s"
+            rm -f "$output.dmg"
+            sleep $((attempt * 15))
+          done
           pkgbuild --component dist/GuihGuihCyber.app --install-location /Applications --identifier com.guihinc.guihguihcyber --version "$APP_VERSION" "$output.pkg"
           hdiutil verify "$output.dmg"
           pkgutil --payload-files "$output.pkg" > build/pkg-payload.txt
