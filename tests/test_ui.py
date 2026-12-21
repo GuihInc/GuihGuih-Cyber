@@ -354,6 +354,7 @@ def test_ai_page_without_setup_is_honest_and_does_not_enable_anything(window, st
     import guihguih_cyber.desktop as desktop
 
     monkeypatch.setattr(desktop, "sample_dir", lambda: None)
+    monkeypatch.setattr(desktop, "missing_packages", lambda: [])  # the runtime may be absent here (macOS Intel)
     window.refresh_ai_page()
     assert "Sem modelo" in window.ai_page_status.text() and not window.ai_activate_button.isEnabled()
     assert store.get_preference("ai_enabled", "0") == "0"
