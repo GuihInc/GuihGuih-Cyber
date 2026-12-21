@@ -33,6 +33,7 @@ from .quarantine import Quarantine
 from .ransomware import ChangeBurstDetector
 from .scanner import scan_path
 from .storage import HistoryStore
+from .vault import ENCRYPTION_V1, KeyringProvider
 
 LOGO_PATH = Path(__file__).with_name("assets") / "logo.png"
 
@@ -44,14 +45,14 @@ class Signals(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store=None):
+    def __init__(self, store=None, quarantine=None):
         super().__init__()
         self.setWindowTitle("GuihGuih Cyber")
         self.setWindowIcon(QIcon(str(LOGO_PATH)))
         self.resize(1120, 730)
         self.setMinimumSize(870, 625)
         self.store = store if store is not None else HistoryStore()
-        self.quarantine = Quarantine(self.store)
+        self.quarantine = quarantine if quarantine is not None else Quarantine(self.store, key_provider=KeyringProvider())
         self.signals = Signals()
         self.signals.completed.connect(self.show_report)
         self.signals.monitor_event.connect(self.monitor_event)
@@ -185,9 +186,9 @@ class MainWindow(QMainWindow):
         self.mon_status = QLabel("Desligado"); ml.addWidget(self.mon_status); self.mon_events = QListWidget(); ml.addWidget(self.mon_events, 1)
         self.stack.addWidget(self.monitor_page)
 
-        self.quarantine_page = QWidget(); ql = QVBoxLayout(self.quarantine_page); ql.setContentsMargins(32,28,32,24); ql.addWidget(self._title("Quarentena reversível", "Armazena cópia protegida; não apaga a origem"))
+        self.quarantine_page = QWidget(); ql = QVBoxLayout(self.quarantine_page); ql.setContentsMargins(32,28,32,24); ql.addWidget(self._title("Quarentena reversível", "Cópia criptografada no disco, com a chave no cofre do sistema; não apaga a origem"))
         quarantine_controls = QHBoxLayout(); qadd = QPushButton("Adicionar cópia à quarentena…"); qadd.clicked.connect(self.quarantine_file); quarantine_controls.addWidget(qadd); restore = QPushButton("Restaurar selecionado…"); restore.clicked.connect(self.restore_selected); quarantine_controls.addWidget(restore); purge = QPushButton("Excluir cópia selecionada…"); purge.clicked.connect(self.purge_selected); quarantine_controls.addWidget(purge); ql.addLayout(quarantine_controls)
-        self.qtable = QTableWidget(0, 3); self.qtable.setHorizontalHeaderLabels(["ID", "Origem", "SHA-256"]); self.qtable.horizontalHeader().setStretchLastSection(True); self.qtable.horizontalHeader().setSectionResizeMode(1, self.qtable.horizontalHeader().ResizeMode.Stretch); ql.addWidget(self.qtable,1); self.stack.addWidget(self.quarantine_page)
+        self.qtable = QTableWidget(0, 4); self.qtable.setHorizontalHeaderLabels(["ID", "Origem", "SHA-256", "Proteção"]); self.qtable.horizontalHeader().setStretchLastSection(True); self.qtable.horizontalHeader().setSectionResizeMode(1, self.qtable.horizontalHeader().ResizeMode.Stretch); ql.addWidget(self.qtable,1); self.stack.addWidget(self.quarantine_page)
 
         for title, detail in [("Histórico", "Sessões SQLite locais"), ("GuihGuih AI", "Experimental · sem modelo treinado"), ("Rede", "Não implementado")]:
             page = QWidget(); pl = QVBoxLayout(page); pl.setContentsMargins(32,28,32,24); pl.addWidget(self._title(title, detail))
@@ -449,6 +450,8 @@ class MainWindow(QMainWindow):
         for item in rows:
             row=self.qtable.rowCount(); self.qtable.insertRow(row)
             for col,key in enumerate(["id","original_path","sha256"]): self.qtable.setItem(row,col,QTableWidgetItem(item[key]))
+            protection = "Criptografada (AES-256-GCM)" if item.get("encryption") == ENCRYPTION_V1 else "Sem criptografia (cópia antiga)"
+            self.qtable.setItem(row,3,QTableWidgetItem(protection))
 
     def quarantine_file(self):
         path=QFileDialog.getOpenFileName(self,"Escolher arquivo para copiar à quarentena")[0]
@@ -530,6 +533,13 @@ def main():
     app.setApplicationName("GuihGuih Cyber")
     app.setWindowIcon(QIcon(str(LOGO_PATH)))
     if startup_check:
+        try:
+            # Import only: proves cryptography/keyring are bundled, reads no secret.
+            backend = KeyringProvider.backend_name()
+            if sys.platform in ("win32", "darwin") and backend.startswith("keyring.backends.fail"):
+                raise RuntimeError(f"nenhum cofre de credenciais carregado ({backend})")
+        except Exception as exc:  # pragma: no cover - packaging problem
+            raise SystemExit(f"Bibliotecas do cofre de chaves ausentes no pacote: {exc}") from exc
         with TemporaryDirectory(prefix="guihguih-startup-") as directory:
             window = MainWindow(HistoryStore(Path(directory) / "history.sqlite3"))
             window.show()

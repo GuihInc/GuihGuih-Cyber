@@ -18,6 +18,7 @@ except ImportError:
     pytest.skip("PySide6/Qt não disponível neste ambiente", allow_module_level=True)
 
 from guihguih_cyber.desktop import MainWindow
+from guihguih_cyber.quarantine import Quarantine
 from guihguih_cyber.storage import HistoryStore
 
 YES = QMessageBox.StandardButton.Yes
@@ -30,11 +31,11 @@ def store(tmp_path):
 
 
 @pytest.fixture
-def window(qtbot, store, monkeypatch):
+def window(qtbot, store, monkeypatch, key_provider):
     shown = []  # messages of error dialogs; tests assert it stays empty
     monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: shown.append(a[2] if len(a) > 2 else "")))
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
-    win = MainWindow(store)
+    win = MainWindow(store, Quarantine(store, key_provider=key_provider))
     win.error_dialogs = shown
     qtbot.addWidget(win)
     win.show()
@@ -89,7 +90,9 @@ def test_quarantine_copy_restore_and_purge_flow(window, monkeypatch, tmp_path):
 
     window.quarantine_file()
     assert window.qtable.rowCount() == 1
+    assert "Criptografada" in window.qtable.item(0, 3).text()
     stored = next((tmp_path / "quarantine").glob("*.quarantined"))
+    assert b"synthetic fixture" not in stored.read_bytes()  # encrypted at rest
 
     window.qtable.selectRow(0)
     window.restore_selected()
@@ -158,3 +161,21 @@ def test_burst_of_changes_shows_and_persists_an_alert(window, store):
     assert window.ransomware_alerts.count() == 1
     assert len(store.recent_security_alerts()) == 1
     assert "Alerta" in window.ransomware_status.text()
+
+
+def test_quarantine_reports_missing_vault_without_copying(window, monkeypatch, tmp_path):
+    from guihguih_cyber.vault import KeyUnavailableError
+
+    class NoVault:
+        def get_key(self, *, create):
+            raise KeyUnavailableError("O cofre de credenciais do sistema não está disponível.")
+
+    window.quarantine.key_provider = NoVault()
+    source = tmp_path / "suspect.txt"
+    source.write_bytes(b"x")
+    answer(monkeypatch, YES)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(source), "")))
+    window.quarantine_file()
+    assert window.qtable.rowCount() == 0
+    assert any("cofre" in message for message in window.error_dialogs)
+    assert list((tmp_path / "quarantine").glob("*")) == []

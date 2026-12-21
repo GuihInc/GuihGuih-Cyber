@@ -34,6 +34,8 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX IF NOT EXISTS idx_scan_files_scan_id ON scan_files(scan_id)",
         "CREATE INDEX IF NOT EXISTS idx_security_alerts_created_at ON security_alerts(created_at)",
     ),
+    # 3: how each quarantined copy is protected; existing copies are plaintext
+    ("ALTER TABLE quarantine ADD COLUMN encryption TEXT NOT NULL DEFAULT 'none'",),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
