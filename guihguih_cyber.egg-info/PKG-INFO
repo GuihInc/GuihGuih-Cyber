@@ -1,0 +1,19 @@
+Metadata-Version: 2.4
+Name: guihguih-cyber
+Version: 0.5.0
+Summary: Scanner local explicável, monitor de pastas e quarentena reversível do GuihGuih Cyber (M1/M2)
+Requires-Python: >=3.12
+Requires-Dist: PySide6-Essentials<7,>=6.7
+Requires-Dist: cryptography<49,>=43
+Requires-Dist: keyring<26,>=25
+Requires-Dist: watchdog<7,>=4
+Provides-Extra: dev
+Requires-Dist: pytest<9,>=8; extra == "dev"
+Requires-Dist: pytest-cov<7,>=5; extra == "dev"
+Requires-Dist: pyinstaller<7,>=6; extra == "dev"
+Requires-Dist: pytest-qt<5,>=4.4; extra == "dev"
+Requires-Dist: ruff<1,>=0.9; extra == "dev"
+Requires-Dist: mypy<3,>=1.13; extra == "dev"
+Requires-Dist: yara-x<2,>=1.25; extra == "dev"
+Provides-Extra: signatures
+Requires-Dist: yara-x<2,>=1.25; extra == "signatures"

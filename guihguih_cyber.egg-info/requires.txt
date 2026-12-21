@@ -1,0 +1,16 @@
+PySide6-Essentials<7,>=6.7
+cryptography<49,>=43
+keyring<26,>=25
+watchdog<7,>=4
+
+[dev]
+pytest<9,>=8
+pytest-cov<7,>=5
+pyinstaller<7,>=6
+pytest-qt<5,>=4.4
+ruff<1,>=0.9
+mypy<3,>=1.13
+yara-x<2,>=1.25
+
+[signatures]
+yara-x<2,>=1.25
