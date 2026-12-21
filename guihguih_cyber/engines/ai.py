@@ -141,13 +141,14 @@ class LocalAiEngine:
             return EngineStatus(NAME, False, str(exc), REQUIREMENTS)
         return EngineStatus(NAME, True, bundle.describe(), REQUIREMENTS)
 
-    def scan(self, handle: BinaryIO, size: int, filename: str, cancel: Event | None = None) -> list[dict[str, str]]:
+    def score(self, handle: BinaryIO, size: int, cancel: Event | None = None) -> tuple[float, ModelBundle] | None:
+        """Risk estimate for one file, or None when the file is outside what this model evaluates (not a PE, too small/large)."""
         # Only PE files are evaluated; other formats are simply outside what this model learned.
         if size < MIN_PE_BYTES or size > self.max_file_bytes or handle.read(2) != b"MZ":
-            return []
+            return None
         handle.seek(0)
         if cancel is not None and cancel.is_set():
-            return []
+            return None
         bundle, session = self._load()
         data = handle.read(self.max_file_bytes + 1)
         if len(data) > self.max_file_bytes:
@@ -156,7 +157,13 @@ class LocalAiEngine:
         vector = numpy.frombuffer(self._extractor.extract(data), dtype="<f4").reshape(1, -1)
         if vector.shape[1] != bundle.manifest["n_features"] or not numpy.isfinite(vector).all():
             raise EngineError("vetor de características inválido")
-        score = float(session.run(["probabilities"], {"input": vector})[0][0][1])
+        return float(session.run(["probabilities"], {"input": vector})[0][0][1]), bundle
+
+    def scan(self, handle: BinaryIO, size: int, filename: str, cancel: Event | None = None) -> list[dict[str, str]]:
+        scored = self.score(handle, size, cancel)
+        if scored is None:
+            return []
+        score, bundle = scored
         if score < bundle.threshold:
             return []
         warning = " Este modelo é apenas uma AMOSTRA, não validada para uso real." if bundle.status != "validated" else ""

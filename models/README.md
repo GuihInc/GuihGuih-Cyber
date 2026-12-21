@@ -12,5 +12,11 @@ python models/sign.py keygen --out ~/keys/my-model-key              # once; keep
 python models/sign.py sign --bundle build/bundle --key ~/keys/my-model-key.key
 ```
 
+Measure false alarms on software you vouch for (read-only, nothing leaves the machine; see docs/AI.md):
+
+```bash
+python models/measure_fp.py --bundle build/bundle --trusted-keys <folder with the .pub> --root "C:\\Program Files" --out fp-report.json
+```
+
 Then in the app: Settings → IA local → "Confiar numa chave pública de modelo…" (choose the `.pub`), pick the bundle
 folder, "Testar modelo e salvar".
