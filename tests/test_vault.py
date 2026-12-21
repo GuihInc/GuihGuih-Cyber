@@ -181,7 +181,9 @@ def test_restore_detects_a_modified_encrypted_copy(store, tmp_path, key_provider
     item = quarantine.quarantine_copy(source, confirmed=True)
     with open(item["stored_path"], "r+b") as handle:
         handle.seek(HEADER_SIZE + 2)
-        handle.write(b"\xff")
+        original = handle.read(1)
+        handle.seek(HEADER_SIZE + 2)
+        handle.write(bytes([original[0] ^ 0xFF]))  # always changes the byte (a fixed value matched 1 time in 256)
     with pytest.raises(QuarantineError):
         quarantine.restore_copy(item["id"], tmp_path / "back.txt", confirmed=True)
 
