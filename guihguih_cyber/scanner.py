@@ -11,7 +11,7 @@ from threading import Event
 from typing import Any
 
 from .detection import evaluate
-from .engines import Engine, EngineError
+from .engines import Engine, EngineError, PathEngine
 
 CHUNK_SIZE = 1024 * 1024
 # Clean files kept with their SHA-256 in a report. Findings and errors are always
@@ -47,7 +47,8 @@ def _scan_file(path: Path, cancel: Event | None = None, engines: Sequence[Engine
             for engine in engines:
                 handle.seek(0)
                 try:
-                    for finding in engine.scan(handle, size, path.name, cancel):
+                    found = engine.scan_path(path, cancel) if isinstance(engine, PathEngine) else engine.scan(handle, size, path.name, cancel)
+                    for finding in found:
                         if finding not in matches:
                             matches.append(finding)
                 except EngineError as exc:

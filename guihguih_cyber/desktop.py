@@ -2,6 +2,7 @@
 
 import sys
 import threading
+from datetime import UTC, datetime, timedelta
 from os import environ
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,8 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -19,6 +22,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -30,13 +34,16 @@ from PySide6.QtWidgets import (
 )
 
 from .ai import MODEL_STATUS
+from .defender import Defender, DefenderError, merge_detections
 from .engines import Engine, build_engines
 from .engines.clamav import ClamdEngine
 from .monitor import FolderMonitor
+from .native_protection import detect as detect_native_protection
 from .quarantine import Quarantine
 from .ransomware import ChangeBurstDetector
 from .scanner import scan_path
 from .storage import HistoryStore
+from .sweep import SweepPlan, SweepTarget, plan_sweep, run_sweep
 from .vault import ENCRYPTION_V1, KeyringProvider
 
 LOGO_PATH = Path(__file__).with_name("assets") / "logo.png"
@@ -52,6 +59,8 @@ class MainWindow(QMainWindow):
     def __init__(self, store=None, quarantine=None, engines: list[Engine] | None = None):
         super().__init__()
         self._engines_override = engines
+        self.defender = Defender()
+        self.last_report: dict | None = None
         self.setWindowTitle("GuihGuih Cyber")
         self.setWindowIcon(QIcon(str(LOGO_PATH)))
         self.resize(1120, 730)
@@ -74,6 +83,7 @@ class MainWindow(QMainWindow):
         self.store.apply_retention()
         self.refresh_history()
         self.refresh_quarantine()
+        self.refresh_allowlist()
 
     def _build(self):
         central = QWidget()
@@ -198,6 +208,15 @@ class MainWindow(QMainWindow):
         cancel.clicked.connect(self.cancel.set)
         row.addWidget(cancel)
         lay.addLayout(row)
+        sweep_row = QHBoxLayout()
+        self.sweep_button = QPushButton("Vassoura: mover achados para a quarentena…")
+        self.sweep_button.clicked.connect(self.start_sweep)
+        sweep_row.addWidget(self.sweep_button)
+        allow = QPushButton("Confiar no arquivo selecionado…")
+        allow.clicked.connect(self.allow_selected_result)
+        sweep_row.addWidget(allow)
+        sweep_row.addStretch()
+        lay.addLayout(sweep_row)
         self.summary = QLabel("Nenhuma verificação nesta sessão")
         self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
@@ -258,6 +277,17 @@ class MainWindow(QMainWindow):
         self.qtable.horizontalHeader().setStretchLastSection(True)
         self.qtable.horizontalHeader().setSectionResizeMode(1, self.qtable.horizontalHeader().ResizeMode.Stretch)
         ql.addWidget(self.qtable, 1)
+        allow_title = QLabel("Lista de confiança (a vassoura ignora estes SHA-256)")
+        allow_title.setObjectName("cardTitle")
+        ql.addWidget(allow_title)
+        self.allow_table = QTableWidget(0, 3)
+        self.allow_table.setHorizontalHeaderLabels(["SHA-256", "Caminho quando adicionado", "Desde"])
+        self.allow_table.horizontalHeader().setStretchLastSection(True)
+        self.allow_table.setMaximumHeight(140)
+        ql.addWidget(self.allow_table)
+        remove_allowed = QPushButton("Remover da lista de confiança")
+        remove_allowed.clicked.connect(self.remove_allowed_selected)
+        ql.addWidget(remove_allowed)
         self.stack.addWidget(self.quarantine_page)
 
         for title, detail in [
@@ -475,6 +505,53 @@ class MainWindow(QMainWindow):
         test_engine = QPushButton("Testar conexão e salvar")
         test_engine.clicked.connect(self.save_engine_settings)
         engine_form.addRow(test_engine)
+
+        defender_heading = QLabel("Microsoft Defender (Windows)")
+        defender_heading.setObjectName("cardTitle")
+        engine_form.addRow(defender_heading)
+        defender_note = QLabel(
+            "Integração só de leitura: o GuihGuih Cyber pergunta ao Defender o estado dele e, se você ativar abaixo, "
+            "pede que ELE verifique a mesma pasta e mostra o veredito dele junto com o seu. Nunca desativa o Defender, "
+            "nunca cria exclusões e não altera as configurações dele (inclusive a proteção em nuvem, que é dele). "
+            "Requisitos: Windows com o Defender ativo como antivírus."
+        )
+        defender_note.setObjectName("muted")
+        defender_note.setWordWrap(True)
+        engine_form.addRow(defender_note)
+        self.defender_enabled = QCheckBox("Pedir ao Defender para verificar a pasta junto com cada verificação")
+        self.defender_enabled.setChecked(self.store.get_preference("defender_scan_enabled", "0") == "1")
+        engine_form.addRow(self.defender_enabled)
+        self.defender_status = QLabel("Estado do Defender ainda não consultado.")
+        self.defender_status.setObjectName("muted")
+        self.defender_status.setWordWrap(True)
+        engine_form.addRow(self.defender_status)
+        check_defender = QPushButton("Consultar Defender e salvar")
+        check_defender.clicked.connect(self.save_defender_settings)
+        engine_form.addRow(check_defender)
+
+        native_heading = QLabel("Proteção nativa do sistema (somente leitura)")
+        native_heading.setObjectName("cardTitle")
+        engine_form.addRow(native_heading)
+        self.native_status = QLabel(
+            "Mostra o que o seu sistema operacional já oferece (Defender e outros antivírus no Windows, Gatekeeper/XProtect "
+            "no macOS, AppArmor/SELinux no Linux). Não altera nem desativa nada e não envia dados."
+        )
+        self.native_status.setObjectName("muted")
+        self.native_status.setWordWrap(True)
+        engine_form.addRow(self.native_status)
+        check_native = QPushButton("Consultar proteção nativa")
+        check_native.clicked.connect(self.show_native_protection)
+        engine_form.addRow(check_native)
+
+        sweep_heading = QLabel("Vassoura")
+        sweep_heading.setObjectName("cardTitle")
+        engine_form.addRow(sweep_heading)
+        self.sweep_enabled = QCheckBox(
+            "Permitir que a vassoura MOVA achados para a quarentena (sempre com sua confirmação)"
+        )
+        self.sweep_enabled.setChecked(self.store.get_preference("sweep_enabled", "0") == "1")
+        self.sweep_enabled.toggled.connect(lambda on: self.store.set_preference("sweep_enabled", "1" if on else "0"))
+        engine_form.addRow(self.sweep_enabled)
         layout.addWidget(engine_card)
 
         limitations = self._card(
@@ -507,6 +584,24 @@ class MainWindow(QMainWindow):
         self.ransomware_detector.threshold = int(self.ransomware_threshold.currentData())
         self.settings_feedback.setStyleSheet("color:#80ffd1;")
         self.store.set_preference("ransomware_change_threshold", str(self.ransomware_detector.threshold))
+
+    def show_native_protection(self):
+        lines = []
+        for item in detect_native_protection():
+            mark = "✔" if item.present else "✖"
+            scan = " · pode ser acionado para verificar pastas" if item.on_demand_scan else ""
+            lines.append(f"{mark} {item.name}: {item.detail}{scan}")
+        self.native_status.setText("\n".join(lines))
+
+    def save_defender_settings(self):
+        self.store.set_preference("defender_scan_enabled", "1" if self.defender_enabled.isChecked() else "0")
+        status = self.defender.status()
+        self.defender_status.setText(
+            f"Microsoft Defender: {status.detail}"
+            if status.available
+            else f"Microsoft Defender indisponível: {status.detail}. Requisitos: {status.requirements}"
+        )
+        self.defender_status.setStyleSheet("color:#80ffd1;" if status.available else "color:#ff9d9d;")
 
     def save_engine_settings(self):
         address = self.clamd_address.text().strip()
@@ -591,11 +686,28 @@ class MainWindow(QMainWindow):
 
     def _scan_worker(self, path):
         engines = self._engines_override if self._engines_override is not None else build_engines(self.store)
+        started = datetime.now(UTC)
         report = scan_path(path, self.cancel, engines=engines)
+        if self.store.get_preference("defender_scan_enabled", "0") == "1" and not report["cancelled"]:
+            self._add_defender_verdict(report, path, started)
         report["scan_id"] = self.store.save_scan(report)
         self.signals.completed.emit(report)
 
+    def _add_defender_verdict(self, report, path, started):
+        status = self.defender.status()
+        if not status.available:
+            report["engine_notes"].append(f"Microsoft Defender ativado, mas indisponível: {status.detail}")
+            return
+        try:
+            self.defender.request_scan(path, self.cancel)
+            # Detections are timestamped by Defender; allow a little clock slack.
+            merge_detections(report, self.defender.detections(since=started - timedelta(seconds=5)), path)
+        except DefenderError as exc:
+            report["engine_notes"].append(f"Microsoft Defender: {exc}")
+            report["incomplete_count"] += 1
+
     def show_report(self, report):
+        self.last_report = report
         self.results.setRowCount(0)
         for result in report["files"]:
             row = self.results.rowCount()
@@ -627,6 +739,105 @@ class MainWindow(QMainWindow):
             )
         )
         self.refresh_history()
+
+    def _choose_sweep_targets(self, plan: SweepPlan) -> list[SweepTarget] | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Vassoura · confirmar")
+        layout = QVBoxLayout(dialog)
+        intro = QLabel(
+            "Os arquivos marcados serão MOVIDOS para a quarentena criptografada (cópia verificada, depois remoção do "
+            "original). Dá para restaurar na página Quarentena. Achados de assinatura vêm marcados; os de regra "
+            "heurística não, porque podem ser falsos positivos."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        listing = QListWidget()
+        for target in plan.targets:
+            item = QListWidgetItem(f"{target.path}  ·  {', '.join(target.rules)}")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if target.preselected else Qt.CheckState.Unchecked)
+            listing.addItem(item)
+        layout.addWidget(listing)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Mover para a quarentena")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return [t for i, t in enumerate(plan.targets) if listing.item(i).checkState() == Qt.CheckState.Checked]
+
+    def start_sweep(self):
+        if self.store.get_preference("sweep_enabled", "0") != "1":
+            QMessageBox.information(
+                self,
+                "Vassoura desativada",
+                "A vassoura move arquivos e por isso vem desligada. Ative em Configurações → Vassoura.",
+            )
+            return
+        if not self.last_report:
+            QMessageBox.information(self, "Vassoura", "Faça uma verificação primeiro.")
+            return
+        plan = plan_sweep(self.store, self.last_report)
+        if not plan.targets:
+            QMessageBox.information(self, "Vassoura", "Nenhum achado elegível. " + self._plan_skips(plan))
+            return
+        chosen = self._choose_sweep_targets(plan)
+        if not chosen:
+            return
+        result = run_sweep(self.quarantine, chosen, confirmed=True)
+        self.refresh_quarantine()
+        lines = [f"{len(result.moved)} arquivo(s) movido(s) para a quarentena."]
+        lines += [f"Cópia guardada, original mantido: {p} ({why})" for p, why in result.copied_only]
+        lines += [f"Não movido: {p} ({why})" for p, why in result.failed]
+        self.sweep_summary = "\n".join(lines)
+        QMessageBox.information(self, "Vassoura", self.sweep_summary)
+
+    @staticmethod
+    def _plan_skips(plan: SweepPlan) -> str:
+        parts = []
+        if plan.skipped_allowlisted:
+            parts.append(f"{plan.skipped_allowlisted} na lista de confiança")
+        if plan.skipped_missing:
+            parts.append(f"{plan.skipped_missing} já não existem")
+        if plan.skipped_no_hash:
+            parts.append(f"{plan.skipped_no_hash} sem hash para conferir (ex.: só o Defender detectou)")
+        return ("Ignorados: " + "; ".join(parts) + ".") if parts else ""
+
+    def allow_selected_result(self):
+        row = self.results.currentRow()
+        if row < 0 or not self.last_report:
+            QMessageBox.information(self, "Lista de confiança", "Selecione uma linha com SHA-256 nos resultados.")
+            return
+        sha = self.results.item(row, 2).text()
+        path = self.results.item(row, 1).text()
+        if len(sha) != 64:
+            QMessageBox.information(self, "Lista de confiança", "Esta linha não tem SHA-256.")
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Confiar neste arquivo?",
+            f"Arquivos com este SHA-256 nunca serão oferecidos à vassoura.\n\n{path}\n{sha}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.store.allow_hash(sha, path)
+            self.refresh_allowlist()
+
+    def refresh_allowlist(self):
+        rows = self.store.allowlist()
+        self.allow_table.setRowCount(0)
+        for item in rows:
+            row = self.allow_table.rowCount()
+            self.allow_table.insertRow(row)
+            for col, key in enumerate(["sha256", "path", "added_at"]):
+                self.allow_table.setItem(row, col, QTableWidgetItem(str(item[key])))
+
+    def remove_allowed_selected(self):
+        row = self.allow_table.currentRow()
+        if row >= 0:
+            self.store.remove_allowed(self.allow_table.item(row, 0).text())
+            self.refresh_allowlist()
 
     def refresh_history(self):
         if not hasattr(self, "history"):

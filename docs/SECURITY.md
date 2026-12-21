@@ -33,6 +33,13 @@
 - Escopo: verificação sob demanda após o arquivo existir. Sem bloqueio pré-execução. Nenhuma exclusão é criada no Microsoft Defender.
 - Testes: protocolo contra um `clamd` falso em loopback e um `clamd` real com uma assinatura sintética inofensiva (apenas Linux). Windows e macOS não foram testados contra um `clamd` real.
 
+## Vassoura, lista de confiança e antivírus do sistema
+
+- A vassoura só age com a opção ligada em Configurações e com confirmação a cada uso, mostrando a lista. A remoção do original exige cópia decifrada com hash igual, hash igual ao detectado e mesma identidade do arquivo (dispositivo, inode, tamanho, mtime); symlinks são recusados. Resta uma janela mínima entre a última checagem e a remoção, e arquivos em uso no Windows ficam no lugar.
+- Lista de confiança por SHA-256, editável, tabela `allowlist` (migração v4).
+- Defender: scripts PowerShell fixos; o caminho vai por variável de ambiente, nunca interpolado. Testes garantem que nenhum script contém cmdlets que alterem o Defender (`Set-/Add-/Remove-MpPreference`, exclusões, desativar tempo real, `Remove-MpThreat`).
+- Os outros sistemas só têm leitura de estado. Nada é enviado para fora; o Defender e a Central de Segurança são consultados localmente.
+
 ## Heurística experimental de alterações rápidas
 - O monitor emite um alerta local quando detecta mudanças em muitos arquivos distintos dentro de uma janela fixa de 10 segundos.
 - A observação é feita nas pastas que o usuário adicionou explicitamente, por eventos do sistema (`watchdog`) ou, se eles não puderem iniciar, por polling; a interface informa o modo ativo. Em ambos os modos ela pode atrasar, perder eventos (por exemplo, estouro da fila do inotify, discos de rede ou arquivos de vida muito curta) e gerar falsos positivos.

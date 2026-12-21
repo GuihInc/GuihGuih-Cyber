@@ -1,4 +1,4 @@
-"""Reversible, copy-based quarantine; the source is never removed automatically."""
+"""Reversible, encrypted quarantine. Copying keeps the source; moving removes it only after the verified copy exists."""
 
 import errno
 import hashlib
@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from .storage import HistoryStore
 from .vault import ENCRYPTION_NONE, ENCRYPTION_V1, KeyProvider, KeyUnavailableError, StreamEncryptor, VaultError, decrypt_chunks
@@ -66,7 +67,22 @@ class Quarantine:
         finally:
             db.close()
 
-    def quarantine_copy(self, source: Path | str, *, confirmed: bool) -> dict:
+    def quarantine_copy(
+        self,
+        source: Path | str,
+        *,
+        confirmed: bool,
+        remove_original: bool = False,
+        expected_sha256: str | None = None,
+    ) -> dict:
+        """Store a verified copy. With ``remove_original`` the source is then moved out of its place.
+
+        The original is removed only after the copy was decrypted and matched, only when
+        the file still has the SHA-256 that was flagged (``expected_sha256``) and only if
+        the path still points to the very same file (device, inode, size, mtime). If any
+        check fails nothing is removed. Removal can still fail (file in use, no permission):
+        the copy stays registered and ``original_removed`` is False. Restoring puts it back.
+        """
         if not confirmed:
             raise QuarantineError("Confirmação explícita necessária")
         source = Path(source).expanduser().absolute()
@@ -114,8 +130,11 @@ class Quarantine:
             if content_changed or path_swapped or copied_hash != source_digest.hexdigest():
                 destination.unlink(missing_ok=True)
                 raise QuarantineError("O arquivo mudou durante a cópia; nenhuma ação aplicada")
+            if expected_sha256 is not None and copied_hash != expected_sha256.lower():
+                destination.unlink(missing_ok=True)
+                raise QuarantineError("O arquivo não é mais o que foi detectado (hash diferente); nenhuma ação aplicada")
             destination.chmod(stat.S_IRUSR | stat.S_IWUSR)
-            row = {
+            row: dict[str, Any] = {
                 "id": item_id,
                 "original_path": str(source),
                 "stored_path": str(destination),
@@ -140,10 +159,27 @@ class Quarantine:
                 db.commit()
             finally:
                 db.close()
-            return row
         except Exception:
             destination.unlink(missing_ok=True)
             raise
+        row["original_removed"] = False
+        if remove_original:
+            row["original_removed"] = self._remove_original(source, before, item_id)
+        return row
+
+    def _remove_original(self, source: Path, identity: os.stat_result, item_id: str) -> bool:
+        try:
+            now = source.lstat()
+            if (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) != (
+                identity.st_dev, identity.st_ino, identity.st_size, identity.st_mtime_ns):
+                self.store.add_quarantine_audit(item_id, "original_kept", "o arquivo mudou depois da cópia")
+                return False
+            source.unlink()
+        except OSError as exc:
+            self.store.add_quarantine_audit(item_id, "original_kept", f"{type(exc).__name__}: {exc}")
+            return False
+        self.store.add_quarantine_audit(item_id, "original_removed", str(source))
+        return True
 
     def restore_copy(self, item_id: str, destination: Path | str, *, confirmed: bool) -> Path:
         if not confirmed:
