@@ -1,9 +1,11 @@
 import hashlib
 import threading
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
+import guihguih_cyber
 from guihguih_cyber.scanner import scan_path
 from guihguih_cyber.storage import HistoryStore
 
@@ -48,6 +50,13 @@ class ScannerTests(unittest.TestCase):
         report = scan_path(self.tmp_path, cancel)
         self.assertTrue(report["cancelled"])
         self.assertEqual(report["files_scanned"], 0)
+
+
+class VersionTests(unittest.TestCase):
+    def test_package_version_matches_pyproject(self):
+        pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        declared = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+        self.assertEqual(guihguih_cyber.__version__, declared)
 
 
 if __name__ == "__main__":
