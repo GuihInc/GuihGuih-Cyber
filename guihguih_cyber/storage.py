@@ -36,6 +36,8 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
     # 3: how each quarantined copy is protected; existing copies are plaintext
     ("ALTER TABLE quarantine ADD COLUMN encryption TEXT NOT NULL DEFAULT 'none'",),
+    # 4: files the user marked as trusted; the sweep never touches a matching SHA-256
+    ("CREATE TABLE IF NOT EXISTS allowlist (sha256 TEXT PRIMARY KEY, path TEXT NOT NULL, added_at TEXT NOT NULL)",),
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -168,6 +170,39 @@ class HistoryStore:
             else:
                 rows = db.execute("SELECT * FROM quarantine_audit WHERE item_id = ? ORDER BY id DESC LIMIT ?", (item_id, limit))
             return [dict(row) for row in rows.fetchall()]
+        finally:
+            db.close()
+
+    def allow_hash(self, sha256: str, path: str) -> None:
+        db = self._connect()
+        try:
+            db.execute(
+                "INSERT INTO allowlist(sha256, path, added_at) VALUES(?, ?, ?) ON CONFLICT(sha256) DO NOTHING",
+                (sha256.lower(), path, datetime.now(UTC).isoformat()),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+    def remove_allowed(self, sha256: str) -> None:
+        db = self._connect()
+        try:
+            db.execute("DELETE FROM allowlist WHERE sha256 = ?", (sha256.lower(),))
+            db.commit()
+        finally:
+            db.close()
+
+    def allowed_hashes(self) -> set[str]:
+        db = self._connect()
+        try:
+            return {row["sha256"] for row in db.execute("SELECT sha256 FROM allowlist")}
+        finally:
+            db.close()
+
+    def allowlist(self) -> list[dict]:
+        db = self._connect()
+        try:
+            return [dict(row) for row in db.execute("SELECT * FROM allowlist ORDER BY added_at DESC")]
         finally:
             db.close()
 

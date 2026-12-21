@@ -204,3 +204,62 @@ def test_scan_summary_shows_engine_notes_and_incomplete(window, tmp_path):
     text = window.summary.text()
     assert "motores: ClamAV" in text and "1 não verificados por completo" in text and "indisponível" in text
     assert window.results.item(0, 3).text() == "ClamAV: timeout"
+
+
+def _scan_eicar(window, tmp_path):
+    folder = tmp_path / "s"
+    folder.mkdir()
+    (folder / "e.com").write_bytes(b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+    from guihguih_cyber.scanner import scan_path
+
+    report = scan_path(folder)
+    report["scan_id"] = window.store.save_scan(report)
+    window.show_report(report)
+    return folder / "e.com"
+
+
+def test_sweep_is_off_by_default_and_moves_nothing(window, tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.append(a[2])))
+    target = _scan_eicar(window, tmp_path)
+    window.start_sweep()
+    assert target.exists() and "desligada" in shown[-1].lower() or "ativ" in shown[-1].lower()
+
+
+def test_sweep_full_flow_and_cancel(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    target = _scan_eicar(window, tmp_path)
+    window.sweep_enabled.setChecked(True)
+    monkeypatch.setattr(window, "_choose_sweep_targets", lambda plan: None)  # user cancels
+    window.start_sweep()
+    assert target.exists() and window.quarantine.items() == []
+    monkeypatch.setattr(window, "_choose_sweep_targets", lambda plan: plan.targets)  # user confirms
+    window.start_sweep()
+    assert not target.exists() and len(window.quarantine.items()) == 1
+    assert "1 arquivo" in window.sweep_summary
+    assert window.error_dialogs == []
+
+
+def test_trust_button_blocks_the_sweep(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    answer(monkeypatch, YES)
+    target = _scan_eicar(window, tmp_path)
+    window.sweep_enabled.setChecked(True)
+    window.results.setCurrentCell(0, 1)
+    window.allow_selected_result()
+    assert window.allow_table.rowCount() == 1
+    window.start_sweep()
+    assert target.exists()
+    window.allow_table.setCurrentCell(0, 0)
+    window.remove_allowed_selected()
+    assert window.allow_table.rowCount() == 0
+
+
+def test_defender_card_reports_unavailable_off_windows(window, store):
+    window.defender_enabled.setChecked(True)
+    window.save_defender_settings()
+    assert store.get_preference("defender_scan_enabled") == "1"
+    import sys
+
+    if sys.platform != "win32":
+        assert "indisponível" in window.defender_status.text() and "Windows" in window.defender_status.text()
