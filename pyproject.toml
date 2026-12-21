@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 dependencies = ["PySide6-Essentials>=6.7,<7"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<9", "pytest-cov>=5,<7", "pyinstaller>=6,<7"]
+dev = ["pytest>=8,<9", "pytest-cov>=5,<7", "pyinstaller>=6,<7", "ruff>=0.9,<1", "mypy>=1.13,<3"]
 signatures = ["yara-python>=4.5,<5"]
 
 [project.scripts]
@@ -26,3 +26,27 @@ include = ["guihguih_cyber*"]
 [tool.setuptools.package-data]
 guihguih_cyber = ["assets/logo.png"]
 
+
+[tool.ruff]
+target-version = "py312"
+line-length = 200
+extend-exclude = ["build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Legacy UI modules use dense one-line statements; reformatting them without
+# UI tests is riskier than the style gain. Real errors (F, B, I, UP) still apply.
+"guihguih_cyber/desktop.py" = ["E701", "E702", "E501"]
+"guihguih_cyber/app.py" = ["E701", "E702", "E501"]
+# Long SQL statements read better on one line.
+"guihguih_cyber/storage.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["guihguih_cyber"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+ignore_missing_imports = true

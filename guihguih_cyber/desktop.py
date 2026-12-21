@@ -6,11 +6,26 @@ from os import environ
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QObject, Signal, Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QMainWindow, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget, QListWidget, QStackedWidget, QComboBox, QFormLayout)
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .ai import MODEL_STATUS
 from .monitor import FolderMonitor
@@ -18,7 +33,6 @@ from .quarantine import Quarantine
 from .ransomware import ChangeBurstDetector
 from .scanner import scan_path
 from .storage import HistoryStore
-
 
 LOGO_PATH = Path(__file__).with_name("assets") / "logo.png"
 
@@ -362,10 +376,10 @@ class MainWindow(QMainWindow):
         return label
 
     def _title(self, title, subtitle):
-        box = QWidget(); l = QVBoxLayout(box); l.setContentsMargins(0,0,0,12); h = QLabel(title); h.setObjectName("title"); s = QLabel(subtitle); s.setObjectName("muted"); l.addWidget(h); l.addWidget(s); return box
+        box = QWidget(); layout = QVBoxLayout(box); layout.setContentsMargins(0,0,0,12); h = QLabel(title); h.setObjectName("title"); s = QLabel(subtitle); s.setObjectName("muted"); layout.addWidget(h); layout.addWidget(s); return box
 
     def _card(self, kicker, title, detail):
-        box = QFrame(); box.setObjectName("card"); l = QVBoxLayout(box); a=QLabel(kicker); a.setObjectName("accent"); b=QLabel(title); b.setObjectName("cardTitle"); c=QLabel(detail); c.setObjectName("muted"); l.addWidget(a); l.addWidget(b); l.addWidget(c); return box
+        box = QFrame(); box.setObjectName("card"); layout = QVBoxLayout(box); a=QLabel(kicker); a.setObjectName("accent"); b=QLabel(title); b.setObjectName("cardTitle"); c=QLabel(detail); c.setObjectName("muted"); layout.addWidget(a); layout.addWidget(b); layout.addWidget(c); return box
 
     def _feature_note(self, title):
         notes = {"GuihGuih AI": f"Estado: {MODEL_STATUS}. Extração estática experimental disponível; nenhum modelo foi treinado ou validado, então não há classificação de IA.", "Rede": "Coleta de eventos de serviços autorizados, reputação e bloqueio não implementados.", "Ransomware": "Detecção comportamental e backups versionados não implementados."}

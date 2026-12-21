@@ -1,9 +1,8 @@
 import hashlib
 import sqlite3
-import threading
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -247,7 +246,7 @@ class FeatureTests(unittest.TestCase):
                 "files": [{"path": path, "sha256": "a" * 64, "size": 1, "status": "clean_by_rules", "findings": [], "error": None}]}
 
     def test_retention_removes_old_history_and_alerts_but_keeps_quarantine(self):
-        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 21, tzinfo=UTC)
         old = (now - timedelta(days=200)).isoformat()
         recent = (now - timedelta(days=10)).isoformat()
         self.store.save_scan(self._scan_report(old, "old"))
@@ -273,7 +272,7 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(len(self.store.quarantine_audit_log(item["id"])), 1)
 
     def test_retention_zero_keeps_everything_and_invalid_values_are_rejected(self):
-        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 21, tzinfo=UTC)
         self.store.save_scan(self._scan_report((now - timedelta(days=4000)).isoformat()))
         self.assertEqual(self.store.apply_retention(0, now=now), {"scans": 0, "alerts": 0})
         self.assertEqual(len(self.store.recent_scans()), 1)

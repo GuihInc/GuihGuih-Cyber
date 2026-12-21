@@ -1,7 +1,7 @@
 """Local heuristic for bursts of file modifications; alert-only, never blocks."""
 
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from threading import Lock
 from time import monotonic
 
@@ -41,7 +41,7 @@ class ChangeBurstDetector:
 
             self._armed = False
             return {
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": datetime.now(UTC).isoformat(),
                 "event_count": len(distinct_files),
                 "window_seconds": self.window_seconds,
             }

@@ -1,9 +1,8 @@
 """Desktop UI entry point using only Python's standard library."""
 
-import json
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 
 from .scanner import scan_path
 from .storage import HistoryStore

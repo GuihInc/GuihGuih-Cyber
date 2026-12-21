@@ -1,12 +1,12 @@
 """Reversible, copy-based quarantine; the source is never removed automatically."""
 
+import errno
 import hashlib
 import os
 import shutil
 import stat
 import uuid
-import errno
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .storage import HistoryStore
@@ -64,14 +64,18 @@ class Quarantine:
                     source_digest.update(block)
                     dst.write(block)
                 after_fd = os.fstat(src.fileno())
-                dst.flush(); os.fsync(dst.fileno())
+                dst.flush()
+                os.fsync(dst.fileno())
             after_path = source.lstat()
             copied_hash = self._hash(destination)
-            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (after_fd.st_dev, after_fd.st_ino, after_fd.st_size, after_fd.st_mtime_ns) or (before.st_dev, before.st_ino) != (after_path.st_dev, after_path.st_ino) or copied_hash != source_digest.hexdigest():
+            content_changed = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+                after_fd.st_dev, after_fd.st_ino, after_fd.st_size, after_fd.st_mtime_ns)
+            path_swapped = (before.st_dev, before.st_ino) != (after_path.st_dev, after_path.st_ino)
+            if content_changed or path_swapped or copied_hash != source_digest.hexdigest():
                 destination.unlink(missing_ok=True)
                 raise QuarantineError("O arquivo mudou durante a cópia; nenhuma ação aplicada")
             destination.chmod(stat.S_IRUSR | stat.S_IWUSR)
-            row = {"id": item_id, "original_path": str(source), "stored_path": str(destination), "sha256": copied_hash, "created_at": datetime.now(timezone.utc).isoformat(), "state": "stored_copy"}
+            row = {"id": item_id, "original_path": str(source), "stored_path": str(destination), "sha256": copied_hash, "created_at": datetime.now(UTC).isoformat(), "state": "stored_copy"}
             db = self.store._connect()
             try:
                 db.execute(
