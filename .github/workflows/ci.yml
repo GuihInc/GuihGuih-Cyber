@@ -40,7 +40,13 @@ jobs:
       - name: Install Qt system libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgl1 libegl1 libxcb-cursor0 libxkbcommon-x11-0
+      - name: Install ClamAV daemon (real clamd test)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y clamav-daemon
+          sudo systemctl stop clamav-daemon clamav-freshclam || true
       - run: python -m pytest
         env:
           GUIHGUIH_REQUIRE_UI_TESTS: "1"
+          GUIHGUIH_REQUIRE_CLAMD: ${{ runner.os == 'Linux' && '1' || '' }}
 

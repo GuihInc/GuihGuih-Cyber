@@ -179,3 +179,28 @@ def test_quarantine_reports_missing_vault_without_copying(window, monkeypatch, t
     assert window.qtable.rowCount() == 0
     assert any("cofre" in message for message in window.error_dialogs)
     assert list((tmp_path / "quarantine").glob("*")) == []
+
+
+def test_engine_settings_default_off_and_status_when_unavailable(window, store):
+    assert not window.clamav_enabled.isChecked()
+    window.clamav_enabled.setChecked(True)
+    window.clamd_address.setText("10.1.2.3:3310")  # non-loopback: refused, never contacted
+    window.save_engine_settings()
+    assert store.get_preference("clamav_enabled") == "1"
+    assert "indisponível" in window.engine_status.text()
+    window.clamav_enabled.setChecked(False)
+    window.save_engine_settings()
+    assert store.get_preference("clamav_enabled") == "0"
+    assert "desativado" in window.engine_status.text()
+
+
+def test_scan_summary_shows_engine_notes_and_incomplete(window, tmp_path):
+    report = {
+        "scan_id": 1, "files_scanned": 1, "finding_count": 0, "error_count": 0, "cancelled": False,
+        "incomplete_count": 1, "engines_used": ["ClamAV"], "engine_notes": ["X ativado, mas indisponível: y"],
+        "files": [{"path": "a", "sha256": "a" * 64, "size": 1, "status": "incomplete", "findings": [], "error": "ClamAV: timeout"}],
+    }
+    window.show_report(report)
+    text = window.summary.text()
+    assert "motores: ClamAV" in text and "1 não verificados por completo" in text and "indisponível" in text
+    assert window.results.item(0, 3).text() == "ClamAV: timeout"
