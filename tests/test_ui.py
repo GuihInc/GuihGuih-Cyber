@@ -263,3 +263,9 @@ def test_defender_card_reports_unavailable_off_windows(window, store):
 
     if sys.platform != "win32":
         assert "indisponível" in window.defender_status.text() and "Windows" in window.defender_status.text()
+
+
+def test_native_protection_button_fills_status(window):
+    window.show_native_protection()
+    text = window.native_status.text()
+    assert "✔" in text or "✖" in text  # the host OS always yields at least one observed item

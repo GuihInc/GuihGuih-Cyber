@@ -38,6 +38,7 @@ from .defender import Defender, DefenderError, merge_detections
 from .engines import Engine, build_engines
 from .engines.clamav import ClamdEngine
 from .monitor import FolderMonitor
+from .native_protection import detect as detect_native_protection
 from .quarantine import Quarantine
 from .ransomware import ChangeBurstDetector
 from .scanner import scan_path
@@ -528,6 +529,20 @@ class MainWindow(QMainWindow):
         check_defender.clicked.connect(self.save_defender_settings)
         engine_form.addRow(check_defender)
 
+        native_heading = QLabel("Proteção nativa do sistema (somente leitura)")
+        native_heading.setObjectName("cardTitle")
+        engine_form.addRow(native_heading)
+        self.native_status = QLabel(
+            "Mostra o que o seu sistema operacional já oferece (Defender e outros antivírus no Windows, Gatekeeper/XProtect "
+            "no macOS, AppArmor/SELinux no Linux). Não altera nem desativa nada e não envia dados."
+        )
+        self.native_status.setObjectName("muted")
+        self.native_status.setWordWrap(True)
+        engine_form.addRow(self.native_status)
+        check_native = QPushButton("Consultar proteção nativa")
+        check_native.clicked.connect(self.show_native_protection)
+        engine_form.addRow(check_native)
+
         sweep_heading = QLabel("Vassoura")
         sweep_heading.setObjectName("cardTitle")
         engine_form.addRow(sweep_heading)
@@ -569,6 +584,14 @@ class MainWindow(QMainWindow):
         self.ransomware_detector.threshold = int(self.ransomware_threshold.currentData())
         self.settings_feedback.setStyleSheet("color:#80ffd1;")
         self.store.set_preference("ransomware_change_threshold", str(self.ransomware_detector.threshold))
+
+    def show_native_protection(self):
+        lines = []
+        for item in detect_native_protection():
+            mark = "✔" if item.present else "✖"
+            scan = " · pode ser acionado para verificar pastas" if item.on_demand_scan else ""
+            lines.append(f"{mark} {item.name}: {item.detail}{scan}")
+        self.native_status.setText("\n".join(lines))
 
     def save_defender_settings(self):
         self.store.set_preference("defender_scan_enabled", "1" if self.defender_enabled.isChecked() else "0")
