@@ -136,7 +136,7 @@ class FeatureTests(unittest.TestCase):
         root.mkdir()
         existing = root / "existing.txt"
         existing.write_text("already here")
-        monitor = FolderMonitor(lambda path: events.append(path.name), interval=.03)
+        monitor = FolderMonitor(lambda path: events.append(path.name), interval=.03, use_events=False)
         monitor.add_folder(root)
         monitor.start()
         try:
@@ -159,7 +159,7 @@ class FeatureTests(unittest.TestCase):
         root.mkdir()
         doomed = root / "doomed.txt"
         doomed.write_text("x")
-        monitor = FolderMonitor(callback, interval=.03)
+        monitor = FolderMonitor(callback, interval=.03, use_events=False)
         resolved = monitor.add_folder(root)
         monitor.start()
         try:
