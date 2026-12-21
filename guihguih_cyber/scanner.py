@@ -4,9 +4,10 @@ import hashlib
 import os
 import stat
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
+from typing import Any
 
 from .detection import evaluate
 
@@ -50,9 +51,19 @@ def _scan_file(path: Path, cancel: Event | None = None) -> dict:
 
 def scan_path(root: Path | str, cancel: Event | None = None, progress=None, max_clean_entries: int = MAX_CLEAN_ENTRIES) -> dict:
     root = Path(root).expanduser().absolute()
-    started = datetime.now(timezone.utc).isoformat()
+    started = datetime.now(UTC).isoformat()
     started_clock = time.monotonic()
-    report = {"started_at": started, "root_path": str(root), "files": [], "files_scanned": 0, "finding_count": 0, "error_count": 0, "cancelled": False, "duration_seconds": 0.0, "clean_entries_omitted": 0}
+    report: dict[str, Any] = {
+        "started_at": started,
+        "root_path": str(root),
+        "files": [],
+        "files_scanned": 0,
+        "finding_count": 0,
+        "error_count": 0,
+        "cancelled": False,
+        "duration_seconds": 0.0,
+        "clean_entries_omitted": 0,
+    }
     clean_kept = 0
     if not root.exists():
         report["error_count"] = 1
@@ -63,7 +74,12 @@ def scan_path(root: Path | str, cancel: Event | None = None, progress=None, max_
             report["error_count"] = 1
             report["files"].append({"path": str(root), "sha256": None, "size": 0, "status": "error", "findings": [], "error": "Symlink ignorado por segurança"})
             candidates = []
-        iterator = iter(candidates) if candidates is not None else (p for base, _, names in os.walk(root, followlinks=False) for name in names if (p := Path(base) / name).is_file() and not p.is_symlink())
+        iterator = iter(candidates) if candidates is not None else (
+            p
+            for base, _, names in os.walk(root, followlinks=False)
+            for name in names
+            if (p := Path(base) / name).is_file() and not p.is_symlink()
+        )
         for path in iterator:
             if cancel and cancel.is_set():
                 report["cancelled"] = True

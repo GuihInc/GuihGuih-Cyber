@@ -4,7 +4,6 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "guihguih_cyber" / "assets" / "logo.png"
 OUTPUT = ROOT / "build" / "branding"

@@ -2,7 +2,8 @@
 
 import os
 import sqlite3
-from datetime import datetime, timedelta, timezone
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 RETENTION_CHOICES = (0, 30, 90, 180, 365)  # days; 0 keeps everything
@@ -40,7 +41,7 @@ SCHEMA_VERSION = len(MIGRATIONS)
 def default_db_path() -> Path:
     if os.name == "nt":
         root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-    elif os.sys.platform == "darwin":
+    elif sys.platform == "darwin":
         root = Path.home() / "Library/Application Support"
     else:
         root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
@@ -96,8 +97,8 @@ class HistoryStore:
     def retention_days(self) -> int:
         raw = self.get_preference("history_retention_days", str(DEFAULT_RETENTION_DAYS))
         try:
-            days = int(raw)
-        except (TypeError, ValueError):
+            days = int(raw or DEFAULT_RETENTION_DAYS)
+        except ValueError:
             return DEFAULT_RETENTION_DAYS
         return days if days in RETENTION_CHOICES else DEFAULT_RETENTION_DAYS
 
@@ -113,7 +114,7 @@ class HistoryStore:
         result = {"scans": 0, "alerts": 0}
         if days == 0:
             return result
-        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=days)).isoformat()
         db = self._connect()
         try:
             db.execute("DELETE FROM scan_files WHERE scan_id IN (SELECT id FROM scans WHERE started_at < ?)", (cutoff,))
@@ -146,12 +147,12 @@ class HistoryStore:
             db.close()
 
     def add_quarantine_audit(self, item_id: str, action: str, detail: str = "") -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime
         db = self._connect()
         try:
             db.execute(
                 "INSERT INTO quarantine_audit(created_at, item_id, action, detail) VALUES(?, ?, ?, ?)",
-                (datetime.now(timezone.utc).isoformat(), item_id, action, detail),
+                (datetime.now(UTC).isoformat(), item_id, action, detail),
             )
             db.commit()
         finally:

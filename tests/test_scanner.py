@@ -1,6 +1,6 @@
 import hashlib
-import threading
 import tempfile
+import threading
 import tomllib
 import unittest
 from pathlib import Path
@@ -45,8 +45,10 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(missing["error_count"], 1)
 
     def test_cooperative_cancel(self):
-        for i in range(4): (self.tmp_path / f"{i}.txt").write_text("fixture")
-        cancel = threading.Event(); cancel.set()
+        for i in range(4):
+            (self.tmp_path / f"{i}.txt").write_text("fixture")
+        cancel = threading.Event()
+        cancel.set()
         report = scan_path(self.tmp_path, cancel)
         self.assertTrue(report["cancelled"])
         self.assertEqual(report["files_scanned"], 0)
