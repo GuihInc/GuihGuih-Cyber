@@ -10,12 +10,14 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QMainWindow,
     QMessageBox,
@@ -28,6 +30,8 @@ from PySide6.QtWidgets import (
 )
 
 from .ai import MODEL_STATUS
+from .engines import Engine, build_engines
+from .engines.clamav import ClamdEngine
 from .monitor import FolderMonitor
 from .quarantine import Quarantine
 from .ransomware import ChangeBurstDetector
@@ -45,8 +49,9 @@ class Signals(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store=None, quarantine=None):
+    def __init__(self, store=None, quarantine=None, engines: list[Engine] | None = None):
         super().__init__()
+        self._engines_override = engines
         self.setWindowTitle("GuihGuih Cyber")
         self.setWindowIcon(QIcon(str(LOGO_PATH)))
         self.resize(1120, 730)
@@ -439,6 +444,39 @@ class MainWindow(QMainWindow):
         form.addRow(save)
         layout.addWidget(monitor_card)
 
+        engine_card = QFrame()
+        engine_card.setObjectName("card")
+        engine_form = QFormLayout(engine_card)
+        engine_form.setContentsMargins(18, 16, 18, 16)
+        engine_form.setHorizontalSpacing(24)
+        engine_form.setVerticalSpacing(12)
+        engine_heading = QLabel("Motores de assinatura (opcionais)")
+        engine_heading.setObjectName("cardTitle")
+        engine_form.addRow(engine_heading)
+        engine_note = QLabel(
+            "O ClamAV é um programa separado, instalado por você (licença GPL-2.0; não é incluído no GuihGuih Cyber). "
+            "O arquivo é enviado apenas ao serviço clamd local por soquete Unix ou 127.0.0.1; nada sai desta máquina "
+            "e as assinaturas são atualizadas pelo seu freshclam, não por este aplicativo. A verificação é sob demanda: "
+            "não bloqueia a execução de programas e não substitui o Microsoft Defender."
+        )
+        engine_note.setObjectName("muted")
+        engine_note.setWordWrap(True)
+        engine_form.addRow(engine_note)
+        self.clamav_enabled = QCheckBox("Usar ClamAV (clamd local) nas verificações")
+        self.clamav_enabled.setChecked(self.store.get_preference("clamav_enabled", "0") == "1")
+        engine_form.addRow(self.clamav_enabled)
+        self.clamd_address = QLineEdit(self.store.get_preference("clamd_address", "") or "")
+        self.clamd_address.setPlaceholderText("automático · ou /caminho/clamd.ctl · ou 127.0.0.1:3310")
+        engine_form.addRow("Endereço do clamd", self.clamd_address)
+        self.engine_status = QLabel("ClamAV desativado.")
+        self.engine_status.setObjectName("muted")
+        self.engine_status.setWordWrap(True)
+        engine_form.addRow(self.engine_status)
+        test_engine = QPushButton("Testar conexão e salvar")
+        test_engine.clicked.connect(self.save_engine_settings)
+        engine_form.addRow(test_engine)
+        layout.addWidget(engine_card)
+
         limitations = self._card(
             "ESTADO REAL",
             "Recursos ainda em desenvolvimento",
@@ -469,6 +507,24 @@ class MainWindow(QMainWindow):
         self.ransomware_detector.threshold = int(self.ransomware_threshold.currentData())
         self.settings_feedback.setStyleSheet("color:#80ffd1;")
         self.store.set_preference("ransomware_change_threshold", str(self.ransomware_detector.threshold))
+
+    def save_engine_settings(self):
+        address = self.clamd_address.text().strip()
+        engine = ClamdEngine(address=address or None)
+        self.store.set_preference("clamav_enabled", "1" if self.clamav_enabled.isChecked() else "0")
+        self.store.set_preference("clamd_address", address)
+        status = engine.status()
+        if not self.clamav_enabled.isChecked():
+            text = "ClamAV desativado. " + (f"(clamd responde: {status.detail}.)" if status.available else "")
+            color = ""
+        elif status.available:
+            text = f"ClamAV ativo · {status.detail}. As próximas verificações usam o clamd local."
+            color = "color:#80ffd1;"
+        else:
+            text = f"ClamAV ativado, mas indisponível: {status.detail}. Requisitos: {status.requirements}. Verificações seguem só com as regras locais e avisam isso."
+            color = "color:#ff9d9d;"
+        self.engine_status.setText(text)
+        self.engine_status.setStyleSheet(color)
 
     def _logo(self, size):
         label = QLabel()
@@ -534,7 +590,8 @@ class MainWindow(QMainWindow):
         threading.Thread(target=self._scan_worker, args=(path,), daemon=True).start()
 
     def _scan_worker(self, path):
-        report = scan_path(path, self.cancel)
+        engines = self._engines_override if self._engines_override is not None else build_engines(self.store)
+        report = scan_path(path, self.cancel, engines=engines)
         report["scan_id"] = self.store.save_scan(report)
         self.signals.completed.emit(report)
 
@@ -556,6 +613,13 @@ class MainWindow(QMainWindow):
         self.summary.setText(
             f"Varredura #{report['scan_id']} · {report['files_scanned']} arquivos · {report['finding_count']} achados · {report['error_count']} erros"
             + (" · cancelada" if report["cancelled"] else "")
+            + (f" · motores: {', '.join(report['engines_used'])}" if report.get("engines_used") else "")
+            + (
+                f" · {report['incomplete_count']} não verificados por completo"
+                if report.get("incomplete_count")
+                else ""
+            )
+            + "".join(f" · {note}" for note in report.get("engine_notes", []))
             + (
                 f" · lista exibe só parte dos arquivos limpos ({report['clean_entries_omitted']} omitidos)"
                 if report.get("clean_entries_omitted")

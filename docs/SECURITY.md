@@ -25,6 +25,14 @@
 - Dependência: `cryptography` fica abaixo da versão 49 porque as versões 49 e seguintes não publicam roda para macOS Intel, e compilar contra o OpenSSL do sistema quebra o pacote (`_SSL_get0_group_name`). Reavaliar quando houver roda universal2 ou se o build Intel for descontinuado.
 - Limites: protege o conteúdo em repouso contra leitura direta do disco por quem não acessa o cofre do usuário; não protege contra malware rodando como o mesmo usuário com acesso ao cofre. Nomes de arquivo originais continuam no banco SQLite local, sem criptografia. Cópias anteriores à criptografia permanecem em texto aberto.
 
+## Motores de assinatura (ClamAV)
+
+- Desligado por padrão; o usuário instala o ClamAV e o liga em Configurações. O programa não é empacotado nem vinculado (GPL-2.0).
+- O conteúdo do arquivo só trafega para o `clamd` por soquete Unix ou TCP em loopback; outros endereços são recusados no código. Não há download de assinaturas nem telemetria: atualização é do `freshclam` do usuário.
+- Falha, tempo esgotado ou limite de tamanho do motor resultam em `incomplete`, jamais em `clean_by_rules`. Regras locais continuam valendo quando o motor falha.
+- Escopo: verificação sob demanda após o arquivo existir. Sem bloqueio pré-execução. Nenhuma exclusão é criada no Microsoft Defender.
+- Testes: protocolo contra um `clamd` falso em loopback e um `clamd` real com uma assinatura sintética inofensiva (apenas Linux). Windows e macOS não foram testados contra um `clamd` real.
+
 ## Heurística experimental de alterações rápidas
 - O monitor emite um alerta local quando detecta mudanças em muitos arquivos distintos dentro de uma janela fixa de 10 segundos.
 - A observação é feita nas pastas que o usuário adicionou explicitamente, por eventos do sistema (`watchdog`) ou, se eles não puderem iniciar, por polling; a interface informa o modo ativo. Em ambos os modos ela pode atrasar, perder eventos (por exemplo, estouro da fila do inotify, discos de rede ou arquivos de vida muito curta) e gerar falsos positivos.

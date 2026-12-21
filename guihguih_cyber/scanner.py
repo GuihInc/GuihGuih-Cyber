@@ -4,12 +4,14 @@ import hashlib
 import os
 import stat
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from typing import Any
 
 from .detection import evaluate
+from .engines import Engine, EngineError
 
 CHUNK_SIZE = 1024 * 1024
 # Clean files kept with their SHA-256 in a report. Findings and errors are always
@@ -17,7 +19,7 @@ CHUNK_SIZE = 1024 * 1024
 MAX_CLEAN_ENTRIES = 10_000
 
 
-def _scan_file(path: Path, cancel: Event | None = None) -> dict:
+def _scan_file(path: Path, cancel: Event | None = None, engines: Sequence[Engine] = ()) -> dict:
     digest = hashlib.sha256()
     matches: list[dict[str, str]] = []
     overlap = b""
@@ -41,15 +43,36 @@ def _scan_file(path: Path, cancel: Event | None = None) -> dict:
                     if finding not in matches:
                         matches.append(finding)
                 overlap = (overlap + chunk)[-256:]
+            notes: list[str] = []
+            for engine in engines:
+                handle.seek(0)
+                try:
+                    for finding in engine.scan(handle, size, path.name, cancel):
+                        if finding not in matches:
+                            matches.append(finding)
+                except EngineError as exc:
+                    notes.append(f"{engine.name}: {exc}")
+                except Exception as exc:  # an engine bug must not abort the whole scan
+                    notes.append(f"{engine.name}: falha inesperada ({type(exc).__name__})")
+            if cancel and cancel.is_set():
+                return {"path": str(path), "sha256": None, "size": size, "status": "cancelled", "findings": [], "error": None}
             after = os.fstat(handle.fileno())
             if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
                 raise OSError("Arquivo alterado durante a leitura; hash descartado")
-        return {"path": str(path), "sha256": digest.hexdigest(), "size": size, "status": "finding" if matches else "clean_by_rules", "findings": matches, "error": None}
+        # An engine that failed on this file means "not fully checked", never "clean".
+        status = "finding" if matches else ("incomplete" if notes else "clean_by_rules")
+        return {"path": str(path), "sha256": digest.hexdigest(), "size": size, "status": status, "findings": matches, "error": "; ".join(notes) or None}
     except OSError as exc:
         return {"path": str(path), "sha256": None, "size": size, "status": "error", "findings": [], "error": f"{type(exc).__name__}: {exc}"}
 
 
-def scan_path(root: Path | str, cancel: Event | None = None, progress=None, max_clean_entries: int = MAX_CLEAN_ENTRIES) -> dict:
+def scan_path(
+    root: Path | str,
+    cancel: Event | None = None,
+    progress=None,
+    max_clean_entries: int = MAX_CLEAN_ENTRIES,
+    engines: Sequence[Engine] = (),
+) -> dict:
     root = Path(root).expanduser().absolute()
     started = datetime.now(UTC).isoformat()
     started_clock = time.monotonic()
@@ -63,7 +86,19 @@ def scan_path(root: Path | str, cancel: Event | None = None, progress=None, max_
         "cancelled": False,
         "duration_seconds": 0.0,
         "clean_entries_omitted": 0,
+        "incomplete_count": 0,
+        "engines_used": [],
+        "engine_notes": [],
     }
+    # Check each engine once per scan; unavailable ones are skipped and reported.
+    active: list[Engine] = []
+    for engine in engines:
+        status = engine.status()
+        if status.available:
+            active.append(engine)
+            report["engines_used"].append(status.name)
+        else:
+            report["engine_notes"].append(f"{status.name} ativado, mas indisponível: {status.detail}")
     clean_kept = 0
     if not root.exists():
         report["error_count"] = 1
@@ -84,7 +119,7 @@ def scan_path(root: Path | str, cancel: Event | None = None, progress=None, max_
             if cancel and cancel.is_set():
                 report["cancelled"] = True
                 break
-            item = _scan_file(path, cancel)
+            item = _scan_file(path, cancel, active)
             if item["status"] == "clean_by_rules" and clean_kept >= max_clean_entries:
                 report["clean_entries_omitted"] += 1
             else:
@@ -96,6 +131,7 @@ def scan_path(root: Path | str, cancel: Event | None = None, progress=None, max_
             report["files_scanned"] += item["status"] != "error"
             report["finding_count"] += len(item["findings"])
             report["error_count"] += item["status"] == "error"
+            report["incomplete_count"] += item["status"] == "incomplete"
             if progress:
                 progress(report["files_scanned"], item)
     report["duration_seconds"] = time.monotonic() - started_clock
