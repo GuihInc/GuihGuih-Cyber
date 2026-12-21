@@ -16,7 +16,7 @@ for module in ("onnxruntime", "onnx", "numpy", "pefile"):
     try:
         __import__(module)
     except ImportError:
-        if os.environ.get("GUIHGUIH_REQUIRE_AI"):
+        if os.environ.get("GUIHGUIH_REQUIRE_AI") == "1":
             raise
         pytest.skip(f"{module} não disponível neste sistema (a IA local é opcional)", allow_module_level=True)
 
@@ -165,12 +165,12 @@ def test_no_trusted_key_means_unavailable_and_scanning_raises(setup, tmp_path):
         scan_bytes(engine, tmp_path, pe_like(9000))
 
 
-def test_missing_packages_and_frozen_installers_are_reported(setup, monkeypatch):
+def test_missing_packages_are_reported(setup, monkeypatch):
     monkeypatch.setattr(ai_mod, "missing_packages", lambda: ["onnxruntime"])
     assert "faltam pacotes: onnxruntime" in setup().status().detail
     monkeypatch.undo()
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert "instaladores" in setup().status().detail
+    monkeypatch.setattr(sys, "frozen", True, raising=False)  # packaged apps use the same checks as a source install
+    assert setup().status().available
 
 
 def test_extraction_timeout_is_an_error_not_clean(setup, tmp_path):

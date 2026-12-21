@@ -35,7 +35,7 @@
 
 ## IA local
 
-- Desligada por padrão. Só carrega pacotes de modelo com assinatura Ed25519 verificada contra chaves que o usuário colocou na pasta de confiança; o app não traz chave. Qualquer falha deixa a IA indisponível (nunca "limpo").
+- Desligada por padrão. Só carrega pacotes de modelo com assinatura Ed25519 verificada contra chaves que o usuário colocou na pasta de confiança; o app não confia em chave nenhuma sozinho: a chave da amostra vem no pacote, mas só vale depois que o usuário confere a impressão digital e confirma na página GuihGuih AI (a ativação copia o modelo de amostra e a chave para a pasta de dados do app). Qualquer falha deixa a IA indisponível (nunca "limpo").
 - Arquivos não confiáveis são interpretados num processo filho com limite de tamanho (64 MiB) e tempo (30 s), que é morto no estouro. O modelo ONNX só é aberto depois de verificada assinatura e hash.
 - Sem rede e sem envio de dados. A nota de IA nunca aciona a vassoura sozinha.
 - Limitações e números: docs/AI.md. O extrator embutido (Apache-2.0) tem licença e alterações documentadas em `guihguih_cyber/pe_features/`.
@@ -64,3 +64,7 @@
 - macOS: proteção avançada de execução via Endpoint Security requer entitlement `com.apple.developer.endpoint-security.client`, system extension e requisitos Apple.
 - Linux: recursos fanotify podem exigir privilégios e têm limitações; implementar somente após revisão.
 - Windows: interferir em mecanismos avançados de segurança e implementar drivers requer engenharia e testes especializados; não prometer substituto Defender com scanner em espaço de usuário.
+
+## Varredura do computador
+
+- O botão da Visão geral só lê arquivos: pede confirmação, não segue links simbólicos nem junções, não abre arquivos só-na-nuvem (atributos de recall do Windows, para não disparar downloads do OneDrive), ignora montagens virtuais/removíveis no Linux e macOS e a pasta de dados do próprio app. Nada é movido ou enviado; a quarentena só ocorre pela vassoura, com confirmação.

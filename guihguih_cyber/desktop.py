@@ -2,6 +2,7 @@
 
 import sys
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from os import environ
 from pathlib import Path
@@ -33,11 +34,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .ai import MODEL_STATUS
+from .ai_setup import SAMPLE_KEY, install_sample, sample_dir
 from .defender import Defender, DefenderError, merge_detections
-from .engines import Engine, build_engines
+from .engines import Engine, EngineError, build_engines
 from .engines.ai import REQUIREMENTS as AI_REQUIREMENTS
-from .engines.ai import LocalAiEngine, default_dirs
+from .engines.ai import LocalAiEngine, default_dirs, missing_packages
 from .engines.clamav import ClamdEngine
 from .engines.yara import DEFAULT_LICENSES, YaraEngine, parse_license_list
 from .model_bundle import ModelError, key_fingerprint_of_file, trust_key
@@ -48,6 +49,7 @@ from .ransomware import ChangeBurstDetector
 from .scanner import scan_path
 from .storage import HistoryStore
 from .sweep import SweepPlan, SweepTarget, plan_sweep, run_sweep
+from .syscan import system_scan
 from .vault import ENCRYPTION_V1, KeyringProvider
 
 LOGO_PATH = Path(__file__).with_name("assets") / "logo.png"
@@ -57,6 +59,8 @@ class Signals(QObject):
     completed = Signal(dict)
     monitor_event = Signal(str)
     ransomware_alert = Signal(dict)
+    scan_progress = Signal(str)
+    scan_failed = Signal(str)
 
 
 class MainWindow(QMainWindow):
@@ -75,6 +79,9 @@ class MainWindow(QMainWindow):
         )
         self.signals = Signals()
         self.signals.completed.connect(self.show_report)
+        self.signals.scan_progress.connect(self._show_scan_progress)
+        self.signals.scan_failed.connect(self._scan_failed)
+        self._scanning = False
         self.signals.monitor_event.connect(self.monitor_event)
         self.signals.ransomware_alert.connect(self.show_ransomware_alert)
         self.cancel = threading.Event()
@@ -127,6 +134,7 @@ class MainWindow(QMainWindow):
                 "Configurações",
             ]
         )
+        self.nav = nav
         nav.setAccessibleName("Navegação principal")
         nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sidebar_layout.addWidget(nav, 1)
@@ -156,15 +164,26 @@ class MainWindow(QMainWindow):
         heading = QLabel("Verificação de arquivos")
         heading.setObjectName("heroTitle")
         hero_text.addWidget(heading)
-        description = QLabel("Analise arquivos e pastas com regras locais e SHA-256.")
+        plan = system_scan(data_dir=self.store.path.parent)
+        description = QLabel(
+            f"Varre todos os arquivos de {plan.root} com regras locais, SHA-256 e os motores que você ativou. "
+            "Só leitura: nada é movido ou apagado sem a sua confirmação."
+        )
         description.setObjectName("muted")
         description.setWordWrap(True)
         hero_text.addWidget(description)
-        open_scan = QPushButton("Abrir verificação  →")
-        open_scan.setObjectName("primary")
+        hero_buttons = QHBoxLayout()
+        self.system_scan_button = QPushButton(f"Varrer {plan.label}")
+        self.system_scan_button.setObjectName("primary")
+        self.system_scan_button.setAccessibleName(f"Varrer {plan.label}")
+        self.system_scan_button.clicked.connect(self.start_system_scan)
+        hero_buttons.addWidget(self.system_scan_button)
+        open_scan = QPushButton("Escolher pasta ou arquivo  →")
         open_scan.setAccessibleName("Abrir página de verificação")
         open_scan.clicked.connect(lambda: nav.setCurrentRow(1))
-        hero_text.addWidget(open_scan, 0, Qt.AlignmentFlag.AlignLeft)
+        hero_buttons.addWidget(open_scan)
+        hero_buttons.addStretch()
+        hero_text.addLayout(hero_buttons)
         hero_layout.addLayout(hero_text, 1)
         hero_layout.addWidget(self._logo(156), 0, Qt.AlignmentFlag.AlignVCenter)
         overview.addWidget(hero)
@@ -296,7 +315,7 @@ class MainWindow(QMainWindow):
 
         for title, detail in [
             ("Histórico", "Sessões SQLite locais"),
-            ("GuihGuih AI", "Experimental · sem modelo treinado"),
+            ("GuihGuih AI", "Experimental · modelo de amostra, não validado"),
             ("Rede", "Não implementado"),
         ]:
             page = QWidget()
@@ -311,6 +330,8 @@ class MainWindow(QMainWindow):
                     2, self.history.horizontalHeader().ResizeMode.Stretch
                 )
                 pl.addWidget(self.history, 1)
+            elif title == "GuihGuih AI":
+                self._build_ai_page(pl)
             else:
                 note = QLabel(self._feature_note(title))
                 note.setWordWrap(True)
@@ -321,6 +342,7 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
         self._build_ransomware_page()
         self._build_settings_page()
+        nav.currentRowChanged.connect(lambda row: self.refresh_ai_page() if row == 5 else None)
         nav.setCurrentRow(0)
         self.setStyleSheet(STYLE)
 
@@ -552,7 +574,8 @@ class MainWindow(QMainWindow):
             "EMBER2024 (Apache-2.0). Avalia só executáveis Windows (PE) e devolve uma estimativa de risco, não um veredito: "
             "achados da IA nunca vêm pré-marcados na vassoura. O app só carrega um pacote de modelo cuja assinatura confere com "
             "uma chave em que VOCÊ confia; sem modelo, sem chave ou com assinatura inválida a IA fica indisponível e não opina. "
-            "Os instaladores desta versão não incluem a IA (instalação pelo código-fonte com o extra de IA). Nada é enviado para fora."
+            "O app traz um modelo de AMOSTRA: a página GuihGuih AI instala e ativa com um clique (e confirmação). Aqui você pode "
+            "usar outro pacote de modelo. Nada é enviado para fora."
         )
         ai_note.setObjectName("muted")
         ai_note.setWordWrap(True)
@@ -630,7 +653,8 @@ class MainWindow(QMainWindow):
         limitations = self._card(
             "ESTADO REAL",
             "Recursos ainda em desenvolvimento",
-            "A GuihGuih AI não tem modelo treinado. Rede e proteção contra ransomware ainda não estão implementadas. Esta tela não ativa proteção em tempo real.",
+            "A GuihGuih AI é um modelo de amostra, não validado (veja a página GuihGuih AI). Rede e proteção contra ransomware ainda não estão implementadas. "
+            "Esta tela não ativa proteção em tempo real.",
         )
         layout.addWidget(limitations)
         layout.addStretch()
@@ -665,6 +689,152 @@ class MainWindow(QMainWindow):
             scan = " · pode ser acionado para verificar pastas" if item.on_demand_scan else ""
             lines.append(f"{mark} {item.name}: {item.detail}{scan}")
         self.native_status.setText("\n".join(lines))
+
+    def _build_ai_page(self, layout):
+        layout.setSpacing(14)
+        about = QLabel(
+            "Modelo de aprendizado de máquina que roda neste computador (ONNX), treinado offline com o conjunto público "
+            "EMBER2024 (Apache-2.0). Ele lê a estrutura de executáveis Windows (PE) e devolve uma ESTIMATIVA de risco, não um "
+            "veredito. Nada é enviado para fora, nada é executado, e achados da IA nunca vêm pré-marcados na vassoura."
+        )
+        about.setObjectName("muted")
+        about.setWordWrap(True)
+        layout.addWidget(about)
+        self.ai_page_status = QLabel("")
+        self.ai_page_status.setWordWrap(True)
+        self.ai_page_status.setObjectName("cardTitle")
+        layout.addWidget(self.ai_page_status)
+        self.ai_page_detail = QLabel("")
+        self.ai_page_detail.setObjectName("muted")
+        self.ai_page_detail.setWordWrap(True)
+        layout.addWidget(self.ai_page_detail)
+        buttons = QHBoxLayout()
+        self.ai_activate_button = QPushButton("Ativar a IA local (modelo de amostra)…")
+        self.ai_activate_button.setObjectName("primary")
+        self.ai_activate_button.clicked.connect(self.activate_ai)
+        buttons.addWidget(self.ai_activate_button)
+        self.ai_deactivate_button = QPushButton("Desativar")
+        self.ai_deactivate_button.clicked.connect(self.deactivate_ai)
+        buttons.addWidget(self.ai_deactivate_button)
+        self.ai_test_button = QPushButton("Testar num arquivo…")
+        self.ai_test_button.clicked.connect(self.test_ai_file)
+        buttons.addWidget(self.ai_test_button)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+        limits = QLabel(
+            "Limites que você precisa saber: o modelo incluído é uma AMOSTRA, não validada. Na amostra de teste ele pegou cerca "
+            "de 75% do malware com ~0,03% de alarmes falsos, mas em amostras novas e difíceis só ~7%. Os alarmes falsos em "
+            "software real ainda não foram medidos (use models/measure_fp.py). Só PE (.exe, .dll…), sem scripts, documentos, "
+            ".NET ou outros sistemas. Não substitui o Microsoft Defender nem outro antivírus."
+        )
+        limits.setObjectName("muted")
+        limits.setWordWrap(True)
+        layout.addWidget(limits)
+
+    def _ai_paths(self):
+        default_bundle, trusted = default_dirs(self.store)
+        chosen = (self.store.get_preference("ai_model_dir", "") or "").strip()
+        return Path(chosen) if chosen else default_bundle, trusted
+
+    def refresh_ai_page(self):
+        enabled = self.store.get_preference("ai_enabled", "0") == "1"
+        bundle, trusted = self._ai_paths()
+        missing = missing_packages()
+        sample = sample_dir()
+        self.ai_deactivate_button.setEnabled(enabled)
+        self.ai_activate_button.setEnabled(not missing and sample is not None)
+        self.ai_test_button.setEnabled(False)
+        if missing:
+            self.ai_page_status.setText("✖  Indisponível neste computador")
+            self.ai_page_detail.setText(f"Faltam pacotes: {', '.join(missing)}. {AI_REQUIREMENTS}")
+            return
+        status = LocalAiEngine(bundle, trusted).status()
+        if status.available:
+            self.ai_test_button.setEnabled(True)
+            self.ai_page_status.setText("✔  Ativa nas verificações" if enabled else "●  Pronta, mas desligada")
+            self.ai_page_detail.setText(status.detail)
+            self.ai_activate_button.setText("Reinstalar o modelo de amostra…")
+            return
+        self.ai_activate_button.setText("Ativar a IA local (modelo de amostra)…")
+        if sample:
+            self.ai_page_status.setText("●  Ainda não configurada")
+            self.ai_page_detail.setText(
+                "Clique em Ativar para instalar o modelo de amostra que acompanha o app. Você confirma antes."
+            )
+        else:
+            self.ai_page_status.setText("✖  Sem modelo")
+            self.ai_page_detail.setText(f"Este pacote não traz o modelo de amostra. Detalhe: {status.detail}")
+
+    def activate_ai(self):
+        source = sample_dir()
+        if source is None:
+            QMessageBox.information(self, "IA local", "Este pacote não traz o modelo de amostra.")
+            return
+        try:
+            fingerprint = key_fingerprint_of_file(source / SAMPLE_KEY)
+        except (ModelError, OSError) as exc:
+            QMessageBox.critical(self, "IA local", str(exc))
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Ativar a IA local?",
+            "Vou instalar o modelo de amostra que acompanha o app e confiar na chave que o assinou. O modelo é uma AMOSTRA, "
+            "não validada: pode errar nos dois sentidos e só avalia executáveis Windows (PE). Ele só opina; não move nem apaga "
+            "nada. Você pode desativar quando quiser.\n\nImpressão digital da chave (SHA-256):\n" + fingerprint,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        default_bundle, trusted = default_dirs(self.store)
+        try:
+            install_sample(source, default_bundle, trusted)
+        except (ModelError, OSError) as exc:
+            QMessageBox.critical(self, "IA local", f"Não foi possível instalar o modelo: {exc}")
+            return
+        self.store.set_preference("ai_model_dir", "")
+        self.store.set_preference("ai_enabled", "1")
+        self.ai_dir.setText("")
+        self.ai_enabled.setChecked(True)
+        self.refresh_ai_page()
+
+    def deactivate_ai(self):
+        self.store.set_preference("ai_enabled", "0")
+        self.ai_enabled.setChecked(False)
+        self.refresh_ai_page()
+
+    def test_ai_file(self):
+        path = QFileDialog.getOpenFileName(self, "Arquivo executável (PE) para a IA avaliar")[0]
+        if not path:
+            return
+        bundle, trusted = self._ai_paths()
+        engine = LocalAiEngine(bundle, trusted)
+        try:
+            with open(path, "rb") as handle:
+                scored = engine.score(handle, Path(path).stat().st_size)
+        except (EngineError, OSError) as exc:
+            QMessageBox.warning(self, "Testar a IA", f"A IA não conseguiu avaliar o arquivo: {exc}")
+            return
+        finally:
+            engine.close()
+        if scored is None:
+            QMessageBox.information(
+                self,
+                "Testar a IA",
+                "Este arquivo não é um executável Windows (PE) dentro do tamanho que o modelo avalia.",
+            )
+            return
+        score, model = scored
+        verdict = (
+            "ACIMA do limiar: seria sinalizado."
+            if score >= model.threshold
+            else "abaixo do limiar: não seria sinalizado."
+        )
+        QMessageBox.information(
+            self,
+            "Testar a IA",
+            f"Nota de risco {score:.4f} (limiar {model.threshold:.4f}): {verdict}\n\nÉ uma estimativa de um modelo de amostra, "
+            "não um veredito.",
+        )
 
     def choose_ai_dir(self):
         path = QFileDialog.getExistingDirectory(
@@ -717,6 +887,7 @@ class MainWindow(QMainWindow):
         else:
             self.ai_status.setText(f"IA local indisponível: {status.detail}. Requisitos: {AI_REQUIREMENTS}")
             self.ai_status.setStyleSheet("color:#ff9d9d;")
+        self.refresh_ai_page()
 
     def choose_yara_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Pasta com os pacotes de regras YARA")
@@ -810,7 +981,6 @@ class MainWindow(QMainWindow):
 
     def _feature_note(self, title):
         notes = {
-            "GuihGuih AI": f"Estado: {MODEL_STATUS}. Extração estática experimental disponível; nenhum modelo foi treinado ou validado, então não há classificação de IA.",
             "Rede": "Coleta de eventos de serviços autorizados, reputação e bloqueio não implementados.",
             "Ransomware": "Detecção comportamental e backups versionados não implementados.",
         }
@@ -828,18 +998,61 @@ class MainWindow(QMainWindow):
     def scan_home(self):
         self.start_scan(str(Path.home()))
 
-    def start_scan(self, path):
+    def start_system_scan(self):
+        plan = system_scan(data_dir=self.store.path.parent)
+        answer = QMessageBox.question(
+            self,
+            f"Varrer {plan.label}",
+            f"Vou ler todos os arquivos de {plan.root} (pode levar de dezenas de minutos a horas, conforme o disco). "
+            "É só leitura: nada é movido, apagado ou enviado para fora. Não sigo atalhos/junções e não abro arquivos que "
+            "estão só na nuvem (para não baixá-los). Arquivos do sistema sem permissão aparecem como erro. Você acompanha e "
+            "pode cancelar na página Verificação; os achados só vão para a quarentena se você usar a vassoura e confirmar.\n\nComeçar agora?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.nav.setCurrentRow(1)
+        self.start_scan(str(plan.root), exclude=plan.exclude)
+
+    def start_scan(self, path, exclude=()):
+        if self._scanning:
+            QMessageBox.information(
+                self, "Verificação", "Já há uma verificação em andamento. Cancele-a ou espere terminar."
+            )
+            return
+        self._scanning = True
         self.cancel.clear()
         self.summary.setText("Verificando…")
-        threading.Thread(target=self._scan_worker, args=(path,), daemon=True).start()
+        threading.Thread(target=self._scan_worker, args=(path, tuple(exclude)), daemon=True).start()
 
-    def _scan_worker(self, path):
-        engines = self._engines_override if self._engines_override is not None else build_engines(self.store)
-        started = datetime.now(UTC)
-        report = scan_path(path, self.cancel, engines=engines)
-        if self.store.get_preference("defender_scan_enabled", "0") == "1" and not report["cancelled"]:
-            self._add_defender_verdict(report, path, started)
-        report["scan_id"] = self.store.save_scan(report)
+    def _show_scan_progress(self, text):
+        if self._scanning:
+            self.summary.setText(text)
+
+    def _scan_failed(self, message):
+        self.summary.setText(f"A verificação falhou: {message}")
+
+    def _scan_worker(self, path, exclude=()):
+        try:
+            engines = self._engines_override if self._engines_override is not None else build_engines(self.store)
+            started = datetime.now(UTC)
+            last_update = [0.0]
+
+            def progress(count, item):
+                now = time.monotonic()
+                if now - last_update[0] >= 0.5:
+                    last_update[0] = now
+                    self.signals.scan_progress.emit(f"Verificando… {count} arquivos · {item['path']}")
+
+            report = scan_path(path, self.cancel, progress=progress, engines=engines, exclude=exclude)
+            if self.store.get_preference("defender_scan_enabled", "0") == "1" and not report["cancelled"]:
+                self._add_defender_verdict(report, path, started)
+            report["scan_id"] = self.store.save_scan(report)
+        except Exception as exc:  # never leave the window stuck on "Verificando…"
+            self._scanning = False
+            self.signals.scan_failed.emit(f"{type(exc).__name__}: {exc}")
+            return
+        self._scanning = False
         self.signals.completed.emit(report)
 
     def _add_defender_verdict(self, report, path, started):
@@ -878,6 +1091,11 @@ class MainWindow(QMainWindow):
             + (
                 f" · {report['incomplete_count']} não verificados por completo"
                 if report.get("incomplete_count")
+                else ""
+            )
+            + (
+                f" · {report['skipped_cloud_only']} só na nuvem (não abertos)"
+                if report.get("skipped_cloud_only")
                 else ""
             )
             + "".join(f" · {note}" for note in report.get("engine_notes", []))
@@ -1175,6 +1393,15 @@ def main():
             raise SystemExit(f"Biblioteca YARA-X ausente no pacote: {exc}") from exc
         except Exception:  # e.g. macOS older than the wheel's minimum: the engine reports itself unavailable
             pass
+        if environ.get("GUIHGUIH_REQUIRE_AI") == "1" or not missing_packages():
+            # Runs the real local-AI pipeline (signature, worker process, features, ONNX) on a synthetic PE.
+            # Where the runtime does not exist (macOS Intel) and is not required, the AI is simply unavailable.
+            try:
+                from .ai_setup import selftest
+
+                selftest()
+            except Exception as exc:
+                raise SystemExit(f"IA local não funciona neste pacote: {exc}") from exc
         with TemporaryDirectory(prefix="guihguih-startup-") as directory:
             probe = FolderMonitor(lambda path: None)
             probe.add_folder(directory)

@@ -4,7 +4,10 @@
 
 Um modelo **de amostra**, `ember2024-lgbm-sample-v1`, está em `models/sample/`. Ele roda 100% neste computador e é
 carregado só se você confiar na chave que o assinou. **Não é validado para uso real** (veja "Critérios para validado").
-Os instaladores desta versão **não incluem** a IA: ela funciona instalando pelo código-fonte com o extra de IA.
+Os instaladores de Windows, Linux e macOS com chip Apple trazem o ONNX Runtime, numpy, pefile e o pacote de amostra; a IA
+vem desligada e a página *GuihGuih AI* a ativa (impressão digital da chave e aviso de amostra confirmados por você). No
+macOS Intel não há ONNX Runtime. A cada build de release, a verificação de inicialização do pacote roda o pipeline real
+(assinatura, processo-filho, extração, inferência) sobre um PE sintético e falha o build se algo não funcionar.
 
 ## Dados e licença
 
@@ -55,12 +58,13 @@ aviso de amostra, **nunca é pré-marcado na vassoura** e não age sozinho.
 
 ## Segurança e falha em modo seguro
 
-- O app **não traz chave confiável**. Um pacote (`model.onnx`, `manifest.json`, `manifest.sig`) só é usado se a
+- O app **não confia em nenhuma chave por conta própria**: a chave da amostra viaja no pacote, mas só passa a valer depois
+  que você confirma a impressão digital na página *GuihGuih AI*. Um pacote (`model.onnx`, `manifest.json`, `manifest.sig`) só é usado se a
   assinatura Ed25519 do `manifest.json` confere com uma chave que você colocou em *Configurações → IA local → Confiar
   numa chave pública* (a tela mostra a impressão digital para você conferir antes). O manifesto fixa o SHA-256 do modelo
   e registra dataset, revisão, licença, limiar e métricas.
 - Sem pacote, sem chave, assinatura inválida, modelo alterado, manifesto incompleto, pacotes Python ausentes ou
-  instalador sem IA: a IA fica **indisponível** e não opina; o arquivo nunca é tratado como "limpo pela IA".
+  runtime ausente (macOS Intel): a IA fica **indisponível** e não opina; o arquivo nunca é tratado como "limpo pela IA".
 - Arquivos não confiáveis são lidos por um **processo separado**, com limite de 64 MiB e 30 s; estouro ou queda do
   processo marca o arquivo como *não verificado por completo*. O modelo ONNX só é carregado depois de verificado.
 - A IA avalia apenas executáveis Windows (PE, começam com `MZ`); outros formatos ficam fora do que o modelo aprendeu.
@@ -93,7 +97,7 @@ poucos arquivos não provam nada. O critério 2 abaixo exige pelo menos 10.000 P
 3. Resultado no conjunto *challenge* publicado junto com qualquer alegação de eficácia.
 4. Reprodução independente do pipeline com métricas dentro de tolerância.
 5. Assinatura com chave de custódia dos mantenedores, impressão digital publicada.
-6. Integração nos instaladores testada em Windows, macOS e Linux (hoje a IA não vem neles).
+6. Integração nos instaladores testada em Windows, macOS e Linux (a verificação de inicialização do build cobre isso; falta teste manual em máquinas reais).
 
 ## Limites conhecidos
 

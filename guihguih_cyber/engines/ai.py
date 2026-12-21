@@ -12,7 +12,6 @@ it never guesses and never reports a file as clean because the AI could not look
 
 import importlib
 import importlib.util
-import sys
 import threading
 from pathlib import Path
 from threading import Event
@@ -26,9 +25,8 @@ if TYPE_CHECKING:
 
 NAME = "IA local"
 REQUIREMENTS = (
-    "Instalação a partir do código-fonte com o extra de IA (pip install \".[ai]\": onnxruntime, numpy, pefile; o ONNX Runtime "
-    "não existe para macOS Intel) e um pacote de modelo assinado por uma chave em que você confia. Os instaladores desta "
-    "versão não incluem a IA."
+    "onnxruntime, numpy e pefile (já vêm nos instaladores de Windows, Linux e macOS com chip Apple; o ONNX Runtime não existe "
+    "para macOS Intel; no código-fonte: pip install \".[ai]\") e um pacote de modelo assinado por uma chave em que você confia."
 )
 MAX_FILE_BYTES = 64 * 1024 * 1024
 EXTRACT_TIMEOUT_SECONDS = 30.0
@@ -106,8 +104,6 @@ class LocalAiEngine:
         self._extractor = _Extractor(timeout_seconds)
 
     def _load(self) -> tuple[ModelBundle, Any]:
-        if getattr(sys, "frozen", False):
-            raise EngineError("a IA local não está incluída nos instaladores desta versão")
         missing = missing_packages()
         if missing:
             raise EngineError("faltam pacotes: " + ", ".join(missing))
