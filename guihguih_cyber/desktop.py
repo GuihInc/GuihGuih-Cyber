@@ -8,7 +8,7 @@ from os import environ
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -41,15 +42,18 @@ from .engines.ai import REQUIREMENTS as AI_REQUIREMENTS
 from .engines.ai import LocalAiEngine, default_dirs, missing_packages
 from .engines.clamav import ClamdEngine
 from .engines.yara import DEFAULT_LICENSES, YaraEngine, parse_license_list
+from .icons import make_icon
 from .model_bundle import ModelError, key_fingerprint_of_file, trust_key
-from .monitor import FolderMonitor
+from .monitor import MODE_EVENTS, MODE_POLLING, FolderMonitor
 from .native_protection import detect as detect_native_protection
+from .overview_status import overview_status
 from .quarantine import Quarantine
 from .ransomware import ChangeBurstDetector
 from .scanner import scan_path
 from .storage import HistoryStore
 from .sweep import SweepPlan, SweepTarget, plan_sweep, run_sweep
 from .syscan import system_scan
+from .ui_widgets import StatusRing, Tile
 from .vault import ENCRYPTION_V1, KeyringProvider
 
 LOGO_PATH = Path(__file__).with_name("assets") / "logo.png"
@@ -121,19 +125,19 @@ class MainWindow(QMainWindow):
         sidebar_layout.addSpacing(22)
         nav = QListWidget()
         nav.setObjectName("navigation")
-        nav.addItems(
-            [
-                "Visão geral",
-                "Verificação",
-                "Monitoramento",
-                "Quarentena",
-                "Histórico",
-                "GuihGuih AI",
-                "Rede",
-                "Ransomware",
-                "Configurações",
-            ]
-        )
+        nav.setIconSize(QSize(20, 20))
+        for label, icon_name in (
+            ("Visão geral", "home"),
+            ("Verificação", "search"),
+            ("Monitoramento", "eye"),
+            ("Quarentena", "box"),
+            ("Histórico", "clock"),
+            ("GuihGuih AI", "chip"),
+            ("Rede", "globe"),
+            ("Ransomware", "lock"),
+            ("Configurações", "gear"),
+        ):
+            nav.addItem(QListWidgetItem(make_icon(icon_name), label))
         self.nav = nav
         nav.setAccessibleName("Navegação principal")
         nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -152,62 +156,78 @@ class MainWindow(QMainWindow):
         overview.setContentsMargins(32, 26, 32, 24)
         overview.setSpacing(16)
         overview.addWidget(self._title("Visão geral", "Central de segurança local"))
-        hero = QFrame()
-        hero.setObjectName("hero")
-        hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(26, 20, 22, 20)
+        self.hero = QFrame()
+        self.hero.setObjectName("hero")
+        self.hero.setProperty("level", "none")
+        hero_layout = QHBoxLayout(self.hero)
+        hero_layout.setContentsMargins(28, 24, 28, 24)
+        hero_layout.setSpacing(26)
+        self.status_ring = StatusRing(150)
+        hero_layout.addWidget(self.status_ring, 0, Qt.AlignmentFlag.AlignVCenter)
         hero_text = QVBoxLayout()
-        hero_text.setSpacing(10)
-        badge = QLabel("●  SCANNER DISPONÍVEL")
-        badge.setObjectName("badge")
-        hero_text.addWidget(badge, 0, Qt.AlignmentFlag.AlignLeft)
-        heading = QLabel("Verificação de arquivos")
-        heading.setObjectName("heroTitle")
-        hero_text.addWidget(heading)
+        hero_text.setSpacing(8)
+        self.hero_title = QLabel("Nenhuma verificação ainda")
+        self.hero_title.setObjectName("heroTitle")
+        self.hero_title.setWordWrap(True)
+        hero_text.addWidget(self.hero_title)
+        self.hero_detail = QLabel("")
+        self.hero_detail.setObjectName("muted")
+        self.hero_detail.setWordWrap(True)
+        hero_text.addWidget(self.hero_detail)
+        hero_text.addSpacing(4)
         plan = system_scan(data_dir=self.store.path.parent)
-        description = QLabel(
-            f"Varre todos os arquivos de {plan.root} com regras locais, SHA-256 e os motores que você ativou. "
-            "Só leitura: nada é movido ou apagado sem a sua confirmação."
-        )
-        description.setObjectName("muted")
-        description.setWordWrap(True)
-        hero_text.addWidget(description)
         hero_buttons = QHBoxLayout()
+        hero_buttons.setSpacing(10)
         self.system_scan_button = QPushButton(f"Varrer {plan.label}")
-        self.system_scan_button.setObjectName("primary")
+        self.system_scan_button.setObjectName("bigPrimary")
         self.system_scan_button.setAccessibleName(f"Varrer {plan.label}")
+        self.system_scan_button.setToolTip(
+            f"Lê todos os arquivos de {plan.root} com regras locais, SHA-256 e os motores que você ativou. Só leitura."
+        )
         self.system_scan_button.clicked.connect(self.start_system_scan)
         hero_buttons.addWidget(self.system_scan_button)
-        open_scan = QPushButton("Escolher pasta ou arquivo  →")
+        open_scan = QPushButton("Escolher pasta ou arquivo")
+        open_scan.setObjectName("bigSecondary")
         open_scan.setAccessibleName("Abrir página de verificação")
         open_scan.clicked.connect(lambda: nav.setCurrentRow(1))
         hero_buttons.addWidget(open_scan)
         hero_buttons.addStretch()
         hero_text.addLayout(hero_buttons)
+        footnote = QLabel(
+            "Esta versão não faz proteção em tempo real: ela verifica quando você pede, só lê arquivos e nada é movido "
+            "ou apagado sem a sua confirmação."
+        )
+        footnote.setObjectName("fine")
+        footnote.setWordWrap(True)
+        hero_text.addWidget(footnote)
         hero_layout.addLayout(hero_text, 1)
-        hero_layout.addWidget(self._logo(156), 0, Qt.AlignmentFlag.AlignVCenter)
-        overview.addWidget(hero)
-        activity = self._card("ATIVIDADE", "Última verificação", "Consulte as sessões completas em Histórico.")
-        self.latest_scan = QLabel("Nenhuma verificação registrada.")
-        self.latest_scan.setObjectName("muted")
-        self.latest_scan.setWordWrap(True)
-        activity.layout().insertWidget(2, self.latest_scan)
-        overview.addWidget(activity)
-        tools_title = QLabel("Ferramentas locais")
+        overview.addWidget(self.hero)
+        tools_title = QLabel("Módulos")
         tools_title.setObjectName("cardTitle")
         overview.addWidget(tools_title)
-        shortcuts = QHBoxLayout()
-        shortcuts.setSpacing(10)
-        for index, title, description in (
-            (2, "Monitoramento", "Acompanhar pastas"),
-            (3, "Quarentena", "Gerenciar cópias"),
-            (4, "Histórico", "Consultar verificações"),
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        self.tiles = {}
+        for position, (key, icon_name, title, row_index) in enumerate(
+            (
+                ("home", "folder", "Pasta pessoal", 1),
+                ("monitor", "eye", "Monitoramento", 2),
+                ("quarantine", "box", "Quarentena", 3),
+                ("ai", "chip", "GuihGuih AI", 5),
+                ("history", "clock", "Histórico", 4),
+                ("system", "shield", "Antivírus do sistema", 8),
+            )
         ):
-            shortcut = QPushButton(f"{title}\n{description}")
-            shortcut.setObjectName("shortcut")
-            shortcut.clicked.connect(lambda checked=False, index=index: nav.setCurrentRow(index))
-            shortcuts.addWidget(shortcut, 1)
-        overview.addLayout(shortcuts)
+            tile = Tile(icon_name, title)
+            if key == "home":
+                tile.clicked.connect(lambda: (nav.setCurrentRow(1), self.scan_home()))
+            else:
+                tile.clicked.connect(lambda checked=False, row_index=row_index: nav.setCurrentRow(row_index))
+            grid.addWidget(tile, position // 3, position % 3)
+            self.tiles[key] = tile
+        for column in range(3):
+            grid.setColumnStretch(column, 1)
+        overview.addLayout(grid)
         overview.addStretch()
         self.stack.addWidget(dashboard)
 
@@ -737,6 +757,7 @@ class MainWindow(QMainWindow):
         return Path(chosen) if chosen else default_bundle, trusted
 
     def refresh_ai_page(self):
+        self.refresh_overview()
         enabled = self.store.get_preference("ai_enabled", "0") == "1"
         bundle, trusted = self._ai_paths()
         missing = missing_packages()
@@ -1206,22 +1227,46 @@ class MainWindow(QMainWindow):
             self.store.remove_allowed(self.allow_table.item(row, 0).text())
             self.refresh_allowlist()
 
+    def refresh_overview(self):
+        if not hasattr(self, "tiles"):
+            return
+        rows = self.store.recent_scans(1)
+        status = overview_status(rows[0] if rows else None)
+        self.hero.setProperty("level", status.level)
+        self.hero.style().unpolish(self.hero)
+        self.hero.style().polish(self.hero)
+        self.status_ring.set_level(status.level)
+        self.hero_title.setText(status.title)
+        self.hero_detail.setText(status.detail)
+        scans = len(self.store.recent_scans(100))
+        monitoring = self.monitor.mode in (MODE_EVENTS, MODE_POLLING)
+        items = len(self.quarantine.items())
+        values = {
+            "home": "Verificar agora",
+            "monitor": ("Ativo · " + ("eventos do sistema" if self.monitor.mode == MODE_EVENTS else "polling"))
+            if monitoring
+            else "Desligado",
+            "quarantine": "Nenhum item" if not items else (f"{items} item" if items == 1 else f"{items} itens"),
+            "ai": "Ligada nas verificações" if self.store.get_preference("ai_enabled", "0") == "1" else "Desligada",
+            "history": "Nenhuma ainda"
+            if not scans
+            else (f"{scans} verificação" if scans == 1 else f"{scans} verificações"),
+            "system": "Ver estado em Configurações",
+        }
+        for key, value in values.items():
+            self.tiles[key].set_value(value)
+
     def refresh_history(self):
         if not hasattr(self, "history"):
             return
         rows = self.store.recent_scans(100)
         self.history.setRowCount(0)
-        if rows:
-            latest = rows[0]
-            state = " · cancelada" if latest["cancelled"] else ""
-            self.latest_scan.setText(
-                f"#{latest['id']} · {latest['files_scanned']} arquivos · {latest['findings']} achados{state}"
-            )
         for item in rows:
             row = self.history.rowCount()
             self.history.insertRow(row)
             for col, key in enumerate(["id", "started_at", "root_path", "files_scanned", "findings"]):
                 self.history.setItem(row, col, QTableWidgetItem(str(item[key])))
+        self.refresh_overview()
 
     def add_monitor_folder(self):
         path = QFileDialog.getExistingDirectory(self, "Adicionar pasta monitorada")
@@ -1236,6 +1281,7 @@ class MainWindow(QMainWindow):
         try:
             self.monitor.start()
             self.mon_status.setText(f"Ativo · {self.monitor.describe()}")
+            self.refresh_overview()
             self.ransomware_status.setText(
                 f"Heurística ativa · observando mudanças em arquivos nas pastas escolhidas ({self.monitor.describe()})."
             )
@@ -1245,6 +1291,7 @@ class MainWindow(QMainWindow):
     def stop_monitor(self):
         self.monitor.stop()
         self.mon_status.setText("Desligado")
+        self.refresh_overview()
         self.ransomware_status.setText("Monitoramento desligado; os alertas heurísticos estão pausados.")
 
     def monitor_event(self, path):
@@ -1266,6 +1313,7 @@ class MainWindow(QMainWindow):
                 else "Sem criptografia (cópia antiga)"
             )
             self.qtable.setItem(row, 3, QTableWidgetItem(protection))
+        self.refresh_overview()
 
     def quarantine_file(self):
         path = QFileDialog.getOpenFileName(self, "Escolher arquivo para copiar à quarentena")[0]
@@ -1339,6 +1387,7 @@ QLabel#brand { font-size:19px; font-weight:800; }
 QLabel#sidebarFooter { color:#a1bed2; font-size:11px; padding:10px; border-top:1px solid #23445a; }
 QListWidget { background:#0c1d30; border:1px solid #24475d; border-radius:8px; padding:5px; }
 QListWidget#navigation { background:transparent; border:0; padding:0; color:#b5cce0; }
+QListWidget#navigation::item { padding:10px 12px; border-radius:9px; margin:1px 0; }
 QListWidget::item { padding:9px 11px; border-radius:6px; }
 QListWidget::item:hover { background:#102e46; }
 QListWidget::item:selected { background:#133950; color:#83f1ff; }
@@ -1351,10 +1400,23 @@ QLabel#badge {
     padding:5px 9px; font-size:11px; font-weight:700;
 }
 QFrame#hero {
-    background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #103450,stop:1 #0a2035);
-    border:1px solid #2d7190; border-radius:16px;
+    background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #11375a,stop:1 #0a2035);
+    border:1px solid #2d7190; border-radius:18px;
 }
-QLabel#heroTitle { font-size:29px; font-weight:800; }
+QFrame#hero[level="ok"] { border-color:#2a8a68; background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #0f3b3f,stop:1 #0a2035); }
+QFrame#hero[level="attention"] { border-color:#a8782f; background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #3a3320,stop:1 #0a2035); }
+QFrame#hero[level="warn"] { border-color:#b04a4a; background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #3d2229,stop:1 #0a2035); }
+QLabel#fine { color:#8fb0c6; font-size:12px; }
+QPushButton#bigPrimary { background:#2be0f2; color:#062033; border:0; border-radius:12px; padding:13px 26px; font-size:16px; font-weight:800; }
+QPushButton#bigPrimary:hover, QPushButton#bigPrimary:focus { background:#a0f9ff; }
+QPushButton#bigPrimary:pressed { background:#1bbfd0; }
+QPushButton#bigSecondary { background:transparent; border:1px solid #4a7d99; border-radius:12px; padding:12px 20px; font-size:14px; }
+QPushButton#bigSecondary:hover, QPushButton#bigSecondary:focus { border-color:#43e1f2; background:#10304a; }
+QPushButton#tile { background:#0f2236; border:1px solid #23465f; border-radius:14px; text-align:left; padding:0; }
+QPushButton#tile:hover, QPushButton#tile:focus { border-color:#43e1f2; background:#12304a; }
+QLabel#tileTitle { font-size:15px; font-weight:700; background:transparent; }
+QLabel#tileValue { color:#9fc2d8; font-size:13px; background:transparent; }
+QLabel#heroTitle { font-size:28px; font-weight:800; }
 QFrame#card { background:#102338; border:1px solid #23465f; border-radius:11px; padding:12px; }
 QLabel#cardTitle { font-size:18px; font-weight:700; }
 QComboBox { background:#0c1d30; color:#ebf6ff; border:1px solid #335b75; border-radius:7px; padding:9px 11px; min-width:270px; }
