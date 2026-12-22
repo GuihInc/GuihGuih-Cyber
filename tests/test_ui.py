@@ -397,3 +397,39 @@ def test_ai_page_activation_flow_with_the_shipped_sample(window, store, monkeypa
     window.deactivate_ai()
     assert store.get_preference("ai_enabled", "0") == "0" and "desligada" in window.ai_page_status.text()
     assert not window.error_dialogs
+
+
+def test_overview_headline_and_tiles_follow_real_data(window, store, qtbot, tmp_path):
+    assert window.hero.property("level") == "none" and "Nenhuma verificação" in window.hero_title.text()
+    assert window.tiles["quarantine"].value_label.text() == "Nenhum item"
+    assert window.tiles["monitor"].value_label.text() == "Desligado" and window.tiles["ai"].value_label.text() == "Desligada"
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "a.txt").write_text("hello")
+    with qtbot.waitSignal(window.signals.completed, timeout=10000):
+        window.start_scan(str(folder))
+    assert window.hero.property("level") == "ok" and window.status_ring.level == "ok"
+    assert "Sem achados" in window.hero_title.text() and window.tiles["history"].value_label.text() == "1 verificação"
+    (folder / "bad.txt").write_bytes(b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE")
+    with qtbot.waitSignal(window.signals.completed, timeout=10000):
+        window.start_scan(str(folder))
+    assert window.hero.property("level") == "warn" and "para revisar" in window.hero_title.text()
+    store.set_preference("ai_enabled", "1")
+    window.refresh_overview()
+    assert window.tiles["ai"].value_label.text() == "Ligada nas verificações"
+
+
+def test_tiles_navigate_to_their_pages(window):
+    window.tiles["quarantine"].click()
+    assert window.nav.currentRow() == 3
+    window.nav.setCurrentRow(0)
+    window.tiles["history"].click()
+    assert window.nav.currentRow() == 4
+
+
+def test_painted_icons_are_not_blank():
+    from guihguih_cyber.icons import NAMES, make_pixmap
+
+    for name in NAMES:
+        image = make_pixmap(name, "#ffffff", 24, 1.0).toImage()
+        assert any(image.pixelColor(x, y).alpha() > 0 for x in range(24) for y in range(24)), name
